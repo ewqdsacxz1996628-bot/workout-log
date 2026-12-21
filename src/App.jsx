@@ -2990,7 +2990,7 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <h1 className="text-sm font-bold text-slate-900 leading-tight truncate">
-                練了嗎 Workout Log
+                My Workout Log
               </h1>
               <p className="text-[11px] text-slate-500 flex items-center gap-1">
                 {sharedUid ? (
