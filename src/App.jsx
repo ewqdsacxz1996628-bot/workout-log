@@ -1422,20 +1422,25 @@ function WorkoutEditorModal({
 
             {/* 部位分類切換列 */}
             <div className="flex flex-wrap gap-1.5">
-              {Object.values(exerciseLibrary).map((part) => (
-                <button
-                  key={part.id}
-                  type="button"
-                  onClick={() => setSelectedPart(part.id)}
-                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
-                    selectedPart === part.id
-                      ? 'bg-orange-500 text-white border-orange-500 shadow-xs'
-                      : 'bg-orange-50/40 text-slate-600 border-orange-100 hover:bg-orange-100/70'
-                  }`}
-                >
-                  {part.label}
-                </button>
-              ))}
+              {['chest', 'back', 'shoulder', 'legs', 'core', 'biceps', 'triceps', 'cardio']
+                .filter((id) => exerciseLibrary[id])
+                .map((id) => {
+                  const part = exerciseLibrary[id];
+                  return (
+                    <button
+                      key={part.id}
+                      type="button"
+                      onClick={() => setSelectedPart(part.id)}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                        selectedPart === part.id
+                          ? 'bg-orange-500 text-white border-orange-500 shadow-xs'
+                          : 'bg-orange-50/40 text-slate-600 border-orange-100 hover:bg-orange-100/70'
+                      }`}
+                    >
+                      {part.label}
+                    </button>
+                  );
+                })}
             </div>
 
             {/* 常用動作清單（所有常用動作皆支援手機長按 / 電腦右鍵修改或刪除） */}
