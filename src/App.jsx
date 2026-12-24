@@ -2462,6 +2462,8 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [syncStatus, setSyncStatus] = useState('local');
   const lastLocalEditRef = React.useRef(0);
+  const pendingCloudPatchRef = React.useRef({});
+  const cloudSaveTimerRef = React.useRef(null);
 
   const [logs, setLogs] = useState(() => {
     try {
@@ -2656,8 +2658,12 @@ export default function App() {
     return { stringValue: String(val) };
   };
 
-  const saveToCloud = async (patch) => {
+  const flushCloudSave = async () => {
     if (!user || sharedUid) return;
+    const patch = { ...pendingCloudPatchRef.current };
+    pendingCloudPatchRef.current = {};
+    if (Object.keys(patch).length === 0) return;
+
     lastLocalEditRef.current = Date.now();
     try {
       setSyncStatus('syncing');
@@ -2683,6 +2689,9 @@ export default function App() {
       });
 
       if (!res.ok) {
+        if (res.status === 429) {
+          throw new Error('429 寫入次數過多或今日免費額度已滿');
+        }
         const errText = await res.text();
         throw new Error(`HTTP ${res.status}: ${errText}`);
       }
@@ -2691,6 +2700,27 @@ export default function App() {
       console.warn('Firestore write error:', err);
       setSyncStatus('error');
       showToast(`雲端儲存失敗（${err?.message?.slice(0, 40) || '未知錯誤'}）`);
+    }
+  };
+
+  const saveToCloud = (patch, immediate = false) => {
+    if (!user || sharedUid) return;
+    lastLocalEditRef.current = Date.now();
+    pendingCloudPatchRef.current = {
+      ...pendingCloudPatchRef.current,
+      ...patch,
+    };
+    setSyncStatus('syncing');
+    if (cloudSaveTimerRef.current) {
+      clearTimeout(cloudSaveTimerRef.current);
+      cloudSaveTimerRef.current = null;
+    }
+    if (immediate) {
+      flushCloudSave();
+    } else {
+      cloudSaveTimerRef.current = setTimeout(() => {
+        flushCloudSave();
+      }, 1200);
     }
   };
 
@@ -3573,6 +3603,11 @@ export default function App() {
           onDeleteCustomFromLibrary={handleDeleteCustomFromLibrary}
           onAutoSave={handleAutoSaveLog}
           onClose={() => {
+            if (cloudSaveTimerRef.current) {
+              clearTimeout(cloudSaveTimerRef.current);
+              cloudSaveTimerRef.current = null;
+            }
+            flushCloudSave();
             setEditorOpen(false);
             setEditingLog(null);
           }}
