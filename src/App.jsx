@@ -2595,6 +2595,46 @@ export default function App() {
       setIsCoachView(true);
     }
   }, [sharedUid]);
+
+  // 監聽 Google 登入狀態
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+    });
+    return () => unsub();
+  }, []);
+
+  // 雲端即時監聽（自己的資料 或 教練透過分享連結讀取）
+  const targetUid = sharedUid || user?.uid || null;
+
+  useEffect(() => {
+    if (!targetUid) {
+      setSyncStatus('local');
+      return;
+    }
+    const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', targetUid);
+    const unsub = onSnapshot(
+      ref,
+      (snap) => {
+        // 若剛在 5 秒內有本地修改，避免舊的雲端快照蓋回畫面
+        if (Date.now() - lastLocalEditRef.current < 5000) return;
+        if (snap.exists() && !snap.metadata.hasPendingWrites) {
+          const data = snap.data();
+          if (Array.isArray(data.logs)) setLogs(data.logs);
+          if (data.exerciseLibrary) setExerciseLibrary(data.exerciseLibrary);
+          if (Array.isArray(data.bodyMetrics)) setBodyMetrics(data.bodyMetrics);
+        }
+        setSyncStatus('synced');
+      },
+      (err) => {
+        console.warn('Firestore read error:', err);
+        setSyncStatus('error');
+        showToast('讀取雲端資料失敗，請檢查 Firestore 規則');
+      }
+    );
+    return () => unsub();
+  }, [targetUid]);
+
   // 把物件轉成 Firestore REST API 格式的小工具
   const toFirestoreValue = (val) => {
     if (val === null || val === undefined) return { nullValue: null };
