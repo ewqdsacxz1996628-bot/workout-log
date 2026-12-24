@@ -4,6 +4,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   onAuthStateChanged,
 } from 'firebase/auth';
@@ -609,7 +610,10 @@ function AccordionWorkoutCard({
       return { ...ex, sets: ex.sets.filter((s) => s.id !== setId) };
     });
     onUpdateLog({ ...log, exercises: nextExercises });
-    if (editingSetId === setId) setEditingSetId(null);
+    if (editingSetId === setId) {
+      setEditingSetId(null);
+      setOriginalSetSnapshot(null);
+    }
   };
 
   const handleDragStart = (e, idx) => {
@@ -624,8 +628,7 @@ function AccordionWorkoutCard({
     e.preventDefault();
     if (dragIdx === null || dragIdx === idx) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const midY = rect.top + rect.height / 2;
-    const position = e.clientY < midY ? 'before' : 'after';
+    const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
     if (dropTarget?.idx !== idx || dropTarget?.position !== position) {
       setDropTarget({ idx, position });
     }
@@ -635,48 +638,15 @@ function AccordionWorkoutCard({
     e.preventDefault();
     const pos = dropTarget?.idx === idx ? dropTarget.position : 'after';
     const reordered = reorderGroups(groups, dragIdx, idx, pos);
-    if (reordered) {
-      onReorderExercises(log.id, reordered);
-    }
+    if (reordered) onReorderExercises(log.id, reordered);
     setDragIdx(null);
     setDropTarget(null);
-  };
-
-  const handleDragEnd = () => {
-    setDragIdx(null);
-    setDropTarget(null);
-  };
-
-  const handleTouchStart = (e, idx) => {
-    if (e.cancelable) e.preventDefault();
-    const touch = e.touches[0];
-    setDragIdx(idx);
-    setTouchPos({ x: touch.clientX, y: touch.clientY });
-  };
-
-  const handleTouchMove = (e) => {
-    if (dragIdx === null) return;
-    if (e.cancelable) e.preventDefault();
-    const touch = e.touches[0];
-    setTouchPos({ x: touch.clientX, y: touch.clientY });
-    const el = document.elementFromPoint(touch.clientX, touch.clientY);
-    const card = el?.closest('[data-drag-card-idx]');
-    if (!card) return;
-    const idx = Number(card.getAttribute('data-drag-card-idx'));
-    if (isNaN(idx) || idx === dragIdx) return;
-    const rect = card.getBoundingClientRect();
-    const position = touch.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-    if (dropTarget?.idx !== idx || dropTarget?.position !== position) {
-      setDropTarget({ idx, position });
-    }
   };
 
   const handleTouchEnd = () => {
     if (dragIdx !== null && dropTarget) {
       const reordered = reorderGroups(groups, dragIdx, dropTarget.idx, dropTarget.position);
-      if (reordered) {
-        onReorderExercises(log.id, reordered);
-      }
+      if (reordered) onReorderExercises(log.id, reordered);
     }
     setDragIdx(null);
     setDropTarget(null);
@@ -684,96 +654,87 @@ function AccordionWorkoutCard({
   };
 
   const draggingGroup = dragIdx !== null ? groups[dragIdx] : null;
+  const conditionEntries = Object.entries(log.condition || {}).filter(([, v]) => v);
 
   return (
-    <div className="bg-white rounded-2xl border border-orange-100 shadow-xs overflow-hidden">
+    <div className="bg-white rounded-2xl border border-orange-100 shadow-xs overflow-hidden transition-all">
+      {/* 卡片標頭（點擊展開/收合） */}
       <div
         onClick={onToggle}
-        className="px-4 py-3.5 flex items-center justify-between cursor-pointer hover:bg-orange-50/40 transition-colors"
+        className="px-4 py-3.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-orange-50/30 transition-colors"
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
           <span
             className={`px-2.5 py-1 rounded-xl text-xs font-bold border shrink-0 ${meta.bg} ${meta.text} ${meta.border}`}
           >
             {getCategoryDisplayLabel(log)}
           </span>
-          <div className="min-w-0 space-y-1">
-            <div className="text-sm font-bold text-slate-800 flex items-center gap-1.5 flex-wrap">
-              <span className="whitespace-nowrap">{formatDateShort(log.date)}</span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-sm font-bold text-slate-800 whitespace-nowrap">
+                {formatDateShort(log.date)}
+              </span>
               {log.label && (
-                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-600 border border-indigo-200 leading-none">
+                <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold">
                   {log.label}
                 </span>
               )}
-            </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
               {phaseMeta && (
                 <span
-                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border leading-none shrink-0 ${phaseMeta.bg} ${phaseMeta.text} ${phaseMeta.border}`}
+                  className={`px-1.5 py-0.5 rounded-lg text-[10px] font-bold border ${phaseMeta.bg} ${phaseMeta.text} ${phaseMeta.border}`}
                 >
                   {phaseMeta.label}
                 </span>
               )}
-              {log.condition &&
-                Object.values(CONDITION_META).some((m) => log.condition[m.id]) && (
-                  <HeartPulse className="w-3.5 h-3.5 text-orange-500 shrink-0" title="有記錄身體狀態" />
-                )}
-              <span className="text-[11px] text-slate-500 truncate">
-                {log.exercises.length} 個動作 · 共 {totalSets} 組
-              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {log.exercises.length} 個動作 · 共 {totalSets} 組
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
           {!isCoachView && (
             <>
-              {isExpanded && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onEdit(log);
-                  }}
-                  className="p-2 rounded-xl text-slate-500 hover:text-orange-600 hover:bg-orange-50 transition-colors cursor-pointer"
-                  title="編輯課表"
-                >
-                  <Edit3 className="w-4 h-4" />
-                </button>
-              )}
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRequestDelete(log);
-                }}
-                className="p-2 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                onClick={() => onEdit(log)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-orange-600 hover:bg-orange-50 cursor-pointer"
+                title="編輯課表"
+              >
+                <Edit3 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onRequestDelete(log)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                 title="刪除課表"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDuplicate(log);
-                }}
-                className="p-2 rounded-xl text-slate-500 hover:text-orange-600 hover:bg-orange-50 transition-colors cursor-pointer"
-                title="複製整份課表至今天"
+                onClick={() => onDuplicate(log)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-sky-600 hover:bg-sky-50 cursor-pointer"
+                title="複製至今天"
               >
                 <Copy className="w-4 h-4" />
               </button>
             </>
           )}
-          <div className="p-1 text-slate-400">
+          <button
+            type="button"
+            onClick={onToggle}
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 cursor-pointer"
+          >
             {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          </div>
+          </button>
         </div>
       </div>
 
-      {/* 展開明細 */}
+      {/* 展開內容 */}
       {isExpanded && (
-        <div className="px-4 pb-4 pt-2 border-t border-orange-100/70 space-y-2.5 bg-[#FFFBF5]">
+        <div className="px-4 pb-4 pt-2 border-t border-orange-50 space-y-3 bg-[#FFFDF9]/60">
           {groups.map((grp, gIdx) => {
             const isDragging = dragIdx === gIdx;
             const showTopLine = dropTarget?.idx === gIdx && dropTarget.position === 'before';
@@ -782,287 +743,206 @@ function AccordionWorkoutCard({
             return (
               <div
                 key={grp.id}
-                data-drag-card-idx={gIdx}
                 draggable={!isCoachView}
                 onDragStart={(e) => !isCoachView && handleDragStart(e, gIdx)}
                 onDragOver={(e) => !isCoachView && handleDragOver(e, gIdx)}
                 onDrop={(e) => !isCoachView && handleDrop(e, gIdx)}
-                onDragEnd={handleDragEnd}
-                className={`relative rounded-xl bg-white transition-all ${
+                onDragEnd={() => {
+                  setDragIdx(null);
+                  setDropTarget(null);
+                }}
+                className={`bg-white rounded-2xl p-3 space-y-2.5 shadow-xs transition-all ${
                   grp.isSuperset
-                    ? 'border-2 border-orange-300 shadow-xs divide-y divide-orange-100'
+                    ? 'border-2 border-orange-200 divide-y divide-orange-100'
                     : 'border border-orange-100'
-                } ${isDragging ? 'opacity-40 scale-[0.99]' : ''} ${
+                } ${isDragging ? 'opacity-40' : ''} ${
                   showTopLine ? 'border-t-4 border-t-orange-500' : ''
                 } ${showBottomLine ? 'border-b-4 border-b-orange-500' : ''}`}
               >
                 {grp.items.map((ex, i) => (
-                  <div key={ex.id} className="px-3.5 py-2.5 flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold text-slate-800 flex items-center gap-2 mb-1.5 flex-wrap">
-                        <span>{ex.name}</span>
+                  <div key={ex.id} className={i > 0 ? 'pt-2.5 space-y-1.5' : 'space-y-1.5'}>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                        <span className="text-xs font-bold text-slate-800">{ex.name}</span>
                         {ex.group && (
-                          <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 text-[10px] font-bold">
+                          <span className="px-1.5 py-0.5 rounded-lg bg-orange-50 text-orange-700 border border-orange-200 text-[10px] font-bold">
                             {ex.group}
                           </span>
                         )}
                       </div>
-
-                      {ex.isCardio ? (
-                        <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
-                          {ex.duration && <span>{ex.duration} 分鐘</span>}
-                          {ex.speed && <span>速度 {ex.speed} km/hr</span>}
-                          {ex.incline && <span>坡度/阻力 {ex.incline}</span>}
-                          {ex.detail && <span className="text-slate-500">{ex.detail}</span>}
-                          {!ex.duration && !ex.speed && !ex.incline && !ex.detail && (
-                            <span>已完成</span>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-start gap-1.5">
-                          {ex.sets.map((s, setIdx) => {
-                            const tagMeta = s.tag ? SET_TAG_META[s.tag] : null;
-                            const restText = formatRestTime(s.rest);
-                            const isEditingThis = editingSetId === s.id;
-                            const isLastSet = setIdx === ex.sets.length - 1;
-
-                            if (isEditingThis) {
-                              return (
-                                <div
-                                  key={s.id}
-                                  data-inline-editor-box="true"
-                                  className="w-full p-2.5 rounded-xl bg-orange-50/80 border border-orange-300 space-y-2 relative"
-                                >
-                                  <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
-                                    <div className="grid grid-cols-3 gap-1.5 flex-1 min-w-[160px]">
-                                      <div className="relative">
-                                        <input
-                                          type="text"
-                                          placeholder="重量"
-                                          value={s.weight}
-                                          onChange={(e) =>
-                                            handleInlineSetUpdate(
-                                              ex.id,
-                                              s.id,
-                                              'weight',
-                                              e.target.value
-                                            )
-                                          }
-                                          className="w-full pl-2 pr-6 py-1 rounded-lg bg-white border border-orange-200 text-xs font-bold text-slate-800 outline-none focus:border-orange-500"
-                                        />
-                                        <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
-                                          {ex.unit}
-                                        </span>
-                                        {formatAltWeightHint(s.weight, ex.unit) && (
-                                          <div className="text-[9px] text-slate-400 font-medium pl-1 mt-0.5 leading-none tabular-nums">
-                                            {formatAltWeightHint(s.weight, ex.unit)}
-                                          </div>
-                                        )}
-                                      </div>
-                                      <div className="relative">
-                                        <input
-                                          type="text"
-                                          placeholder="次數"
-                                          value={s.reps}
-                                          onChange={(e) =>
-                                            handleInlineSetUpdate(
-                                              ex.id,
-                                              s.id,
-                                              'reps',
-                                              e.target.value
-                                            )
-                                          }
-                                          className="w-full pl-2 pr-5 py-1 rounded-lg bg-white border border-orange-200 text-xs font-bold text-slate-800 outline-none focus:border-orange-500"
-                                        />
-                                        <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
-                                          下
-                                        </span>
-                                      </div>
-                                      <div className="relative">
-                                        <input
-                                          type="text"
-                                          placeholder="組數"
-                                          value={s.count}
-                                          onChange={(e) =>
-                                            handleInlineSetUpdate(
-                                              ex.id,
-                                              s.id,
-                                              'count',
-                                              e.target.value
-                                            )
-                                          }
-                                          className="w-full pl-2 pr-5 py-1 rounded-lg bg-white border border-orange-200 text-xs font-bold text-slate-800 outline-none focus:border-orange-500"
-                                        />
-                                        <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
-                                          組
-                                        </span>
-                                      </div>
-                                    </div>
-
-                                    <div className="flex items-center gap-1 shrink-0 relative">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleInlineRevertSet(ex.id, s.id)}
-                                        className="p-1 rounded-lg bg-white border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-                                        title="回復成修改前的內容"
-                                      >
-                                        <RotateCcw className="w-3.5 h-3.5" />
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setEditingSetId(null);
-                                          setOriginalSetSnapshot(null);
-                                          setOpenRestId(null);
-                                        }}
-                                        className="p-1 rounded-lg bg-orange-500 text-white hover:bg-orange-600 cursor-pointer"
-                                        title="完成"
-                                      >
-                                        <Check className="w-3.5 h-3.5" />
-                                      </button>
-
-                                      {ex.sets.length > 1 && (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleInlineRemoveSet(ex.id, s.id)}
-                                          className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                                          title="刪除此組"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  <div className="flex flex-wrap gap-1">
-                                    {Object.values(SET_TAG_META).map((tag) => {
-                                      const isActive =
-                                        s.tag === tag.id ||
-                                        (s.note || '').includes(tag.label);
-                                      return (
-                                        <button
-                                          key={tag.id}
-                                          type="button"
-                                          onClick={() => {
-                                            const nextNote = toggleNoteTagText(
-                                              s.note,
-                                              tag.label
-                                            );
-                                            const nextTag = isActive ? '' : tag.id;
-                                            handleInlineSetUpdate(
-                                              ex.id,
-                                              s.id,
-                                              'note',
-                                              nextNote
-                                            );
-                                            handleInlineSetUpdate(
-                                              ex.id,
-                                              s.id,
-                                              'tag',
-                                              nextTag
-                                            );
-                                          }}
-                                          className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
-                                            isActive
-                                              ? `${tag.bg} ${tag.text} ${tag.border}`
-                                              : 'bg-white text-slate-500 border-slate-200'
-                                          }`}
-                                        >
-                                          {tag.label}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-
-                                  <input
-                                    type="text"
-                                    placeholder="備註（選填）..."
-                                    value={s.note || ''}
-                                    onChange={(e) =>
-                                      handleInlineSetUpdate(ex.id, s.id, 'note', e.target.value)
-                                    }
-                                    className="w-full px-1 py-0.5 bg-transparent border-b border-orange-200 text-[11px] text-slate-700 outline-none focus:border-orange-500"
-                                  />
-                                </div>
-                              );
-                            }
-
-                            return (
-                              <div key={s.id} className="flex flex-col gap-0.5">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (isCoachView) return;
-                                      setOriginalSetSnapshot({ ...s });
-                                      setEditingSetId(s.id);
-                                    }}
-                                    title={isCoachView ? undefined : '點擊直接編輯此組'}
-                                    className={`px-2.5 py-1 rounded-lg bg-orange-50/60 border border-orange-100 text-xs text-slate-800 font-medium tabular-nums flex items-center gap-1.5 flex-wrap transition-colors text-left ${
-                                      isCoachView
-                                        ? 'cursor-default'
-                                        : 'hover:bg-orange-100/80 hover:border-orange-300 cursor-pointer'
-                                    }`}
-                                  >
-                                    <span>
-                                      {s.weight ? (
-                                        <>
-                                          <strong className="text-orange-600">{s.weight}</strong>{' '}
-                                          <span className="text-[10px] text-slate-500">{ex.unit}</span>
-                                          <span className="mx-1 text-slate-400">×</span>
-                                        </>
-                                      ) : null}
-                                      {s.reps} × {s.count}
-                                    </span>
-                                    {restText && (
-                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white border border-orange-200 text-[10px] font-semibold text-orange-600 leading-none">
-                                        <Clock className="w-2.5 h-2.5" />
-                                        {restText}
-                                      </span>
-                                    )}
-                                    {tagMeta && (
-                                      <span
-                                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold border leading-none ${tagMeta.bg} ${tagMeta.text} ${tagMeta.border}`}
-                                      >
-                                        {tagMeta.short}
-                                      </span>
-                                    )}
-                                  </button>
-
-                                  {!isCoachView && isLastSet && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleInlineAddSet(ex.id)}
-                                      className="px-2 py-1 rounded-lg border border-dashed border-orange-200 text-[10px] font-bold text-orange-500 hover:bg-orange-50 inline-flex items-center gap-0.5 cursor-pointer shrink-0"
-                                      title="新增一組"
-                                    >
-                                      <Plus className="w-3 h-3" />
-                                      組
-                                    </button>
-                                  )}
-                                </div>
-                                {s.note && (
-                                  <span className="text-[10px] text-slate-500 pl-1">
-                                    ↳ {s.note}
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })}
+                      {!isCoachView && i === 0 && (
+                        <div className="text-slate-300 cursor-grab active:cursor-grabbing p-1">
+                          <GripVertical className="w-3.5 h-3.5" />
                         </div>
                       )}
                     </div>
 
-                    {i === 0 && !isCoachView && (
-                      <div
-                        onTouchStart={(e) => handleTouchStart(e, gIdx)}
-                        onTouchMove={handleTouchMove}
-                        onTouchEnd={handleTouchEnd}
-                        className="text-slate-300 hover:text-orange-500 cursor-grab active:cursor-grabbing p-2.5 -mr-2 -mt-1 shrink-0 transition-colors touch-none select-none"
-                        title={grp.isSuperset ? '拖曳整組超級組' : '拖曳調整順序'}
-                      >
-                        <GripVertical className="w-4 h-4" />
+                    {ex.isCardio ? (
+                      <div className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-1 bg-sky-50/50 rounded-xl px-3 py-2 border border-sky-100">
+                        {ex.duration && <span>時間：{ex.duration} 分鐘</span>}
+                        {ex.speed && <span>速度：{ex.speed} km/hr</span>}
+                        {ex.incline && <span>坡度/阻力：{ex.incline}</span>}
+                        {ex.detail && <span className="text-slate-500">{ex.detail}</span>}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {ex.sets.map((s) => {
+                          const isEditingThis = !isCoachView && editingSetId === s.id;
+                          const restText = formatRestTime(s.rest);
+                          const tagMeta = s.tag ? SET_TAG_META[s.tag] : null;
+
+                          if (isEditingThis) {
+                            return (
+                              <div
+                                key={s.id}
+                                data-inline-editor-box="true"
+                                className="w-full bg-orange-50/70 border border-orange-200 rounded-xl p-2 space-y-1.5"
+                              >
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <input
+                                    type="text"
+                                    value={s.weight}
+                                    onChange={(e) =>
+                                      handleInlineSetUpdate(ex.id, s.id, 'weight', e.target.value)
+                                    }
+                                    className="w-16 px-2 py-1 rounded-lg border border-orange-200 bg-white text-xs font-bold outline-none focus:border-orange-400"
+                                    placeholder="重量"
+                                  />
+                                  <span className="text-[10px] text-slate-500">{ex.unit}</span>
+                                  <input
+                                    type="text"
+                                    value={s.reps}
+                                    onChange={(e) =>
+                                      handleInlineSetUpdate(ex.id, s.id, 'reps', e.target.value)
+                                    }
+                                    className="w-12 px-2 py-1 rounded-lg border border-orange-200 bg-white text-xs font-bold outline-none focus:border-orange-400"
+                                    placeholder="下"
+                                  />
+                                  <span className="text-[10px] text-slate-500">×</span>
+                                  <input
+                                    type="text"
+                                    value={s.count}
+                                    onChange={(e) =>
+                                      handleInlineSetUpdate(ex.id, s.id, 'count', e.target.value)
+                                    }
+                                    className="w-12 px-2 py-1 rounded-lg border border-orange-200 bg-white text-xs font-bold outline-none focus:border-orange-400"
+                                    placeholder="組"
+                                  />
+                                  <div className="relative">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setOpenRestId(openRestId === s.id ? null : s.id)
+                                      }
+                                      className="px-2 py-1 rounded-lg bg-white border border-orange-200 text-orange-600 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Clock className="w-3 h-3" />
+                                      {restText || '休息'}
+                                    </button>
+                                    {openRestId === s.id && (
+                                      <RestTimePicker
+                                        value={s.rest}
+                                        onChange={(sec) =>
+                                          handleInlineSetUpdate(ex.id, s.id, 'rest', sec)
+                                        }
+                                        onClose={() => setOpenRestId(null)}
+                                      />
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingSetId(null);
+                                      setOriginalSetSnapshot(null);
+                                      setOpenRestId(null);
+                                    }}
+                                    className="p-1.5 rounded-lg bg-orange-500 text-white hover:bg-orange-600 cursor-pointer"
+                                    title="完成編輯"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      handleInlineRevertSet(ex.id, s.id);
+                                      setEditingSetId(null);
+                                      setOriginalSetSnapshot(null);
+                                      setOpenRestId(null);
+                                    }}
+                                    className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-slate-700 cursor-pointer"
+                                    title="復原"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </button>
+                                  {ex.sets.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleInlineRemoveSet(ex.id, s.id)}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
+                                      title="刪除此組"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              disabled={isCoachView}
+                              onClick={() => {
+                                if (isCoachView) return;
+                                setOriginalSetSnapshot({ ...s });
+                                setEditingSetId(s.id);
+                              }}
+                              className={`px-2.5 py-1 rounded-xl bg-orange-50/50 border border-orange-100 text-xs inline-flex items-center gap-1.5 ${
+                                isCoachView
+                                  ? 'cursor-default'
+                                  : 'hover:border-orange-300 cursor-pointer'
+                              }`}
+                            >
+                              <span className="font-bold text-orange-600">
+                                {s.weight || '-'} {ex.unit}
+                              </span>
+                              <span className="text-slate-400">×</span>
+                              <span className="font-semibold text-slate-700">
+                                {s.reps || '-'} × {s.count || '1'}
+                              </span>
+                              {restText && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-white border border-orange-100 text-[10px] text-orange-500 font-semibold inline-flex items-center gap-0.5">
+                                  <Clock className="w-2.5 h-2.5" />
+                                  {restText}
+                                </span>
+                              )}
+                              {tagMeta && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${tagMeta.bg} ${tagMeta.text} ${tagMeta.border}`}
+                                >
+                                  {tagMeta.short}
+                                </span>
+                              )}
+                              {s.note && (
+                                <span className="text-[10px] text-slate-400 max-w-[120px] truncate">
+                                  ({s.note})
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+
+                        {!isCoachView && (
+                          <button
+                            type="button"
+                            onClick={() => handleInlineAddSet(ex.id)}
+                            className="px-2 py-1 rounded-xl border border-dashed border-orange-300 text-orange-500 text-[11px] font-bold hover:bg-orange-50 cursor-pointer"
+                          >
+                            + 組
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1071,60 +951,26 @@ function AccordionWorkoutCard({
             );
           })}
 
-          {log.condition &&
-            Object.values(CONDITION_META).some((m) => log.condition[m.id]) && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {Object.values(CONDITION_META).map((m) =>
-                  log.condition[m.id] ? (
-                    <span
-                      key={m.id}
-                      className="px-2 py-0.5 rounded-lg bg-white border border-orange-100 text-[11px] text-slate-600"
-                    >
-                      <span className="text-slate-400 mr-1">{m.label}:</span>
-                      <span className="font-semibold text-slate-800">{log.condition[m.id]}</span>
-                    </span>
-                  ) : null
-                )}
-              </div>
-            )}
+          {conditionEntries.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {conditionEntries.map(([key, val]) => (
+                <span
+                  key={key}
+                  className="px-2.5 py-1 rounded-xl bg-white border border-orange-100 text-[11px] text-slate-600"
+                >
+                  {CONDITION_META[key]?.label || key}：
+                  <strong className="text-slate-800">{val}</strong>
+                </span>
+              ))}
+            </div>
+          )}
 
           {log.note && (
-            <div className="flex items-start gap-2 text-xs text-slate-600 bg-white p-2.5 rounded-xl border border-orange-100">
-              <MessageSquare className="w-3.5 h-3.5 text-orange-400 mt-0.5 shrink-0" />
+            <div className="bg-white rounded-xl border border-orange-100 px-3 py-2 text-xs text-slate-600 flex items-start gap-2">
+              <MessageSquare className="w-3.5 h-3.5 text-orange-400 shrink-0 mt-0.5" />
               <span>{log.note}</span>
             </div>
           )}
-        </div>
-      )}
-
-      {/* 手機觸控拖曳時的即時跟隨浮動卡片 */}
-      {draggingGroup && touchPos && (
-        <div
-          style={{
-            position: 'fixed',
-            left: Math.max(12, Math.min(window.innerWidth - 260, touchPos.x - 130)),
-            top: touchPos.y - 28,
-            width: 248,
-            zIndex: 9999,
-            pointerEvents: 'none',
-          }}
-          className="rounded-xl bg-white/95 border-2 border-orange-400 shadow-2xl px-3.5 py-2.5 scale-105 opacity-95"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              {draggingGroup.items.map((ex) => (
-                <div key={ex.id} className="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5">
-                  <span>{ex.name}</span>
-                  {ex.group && (
-                    <span className="px-1 py-0.5 rounded bg-orange-100 text-orange-700 text-[9px] font-bold">
-                      {ex.group}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-            <GripVertical className="w-4 h-4 text-orange-500 shrink-0" />
-          </div>
         </div>
       )}
     </div>
@@ -1133,12 +979,12 @@ function AccordionWorkoutCard({
 
 function WorkoutEditorModal({
   initialLog,
-  exerciseLibrary = BODY_PART_LIBRARY,
+  exerciseLibrary,
   onAddCustomToLibrary,
   onRenameCustomInLibrary,
   onDeleteCustomFromLibrary,
-  onClose,
   onAutoSave,
+  onClose,
 }) {
   const [logId] = useState(() => initialLog?.id || `log-${uid()}`);
   const [date, setDate] = useState(initialLog?.date || getTodayStr());
@@ -1148,94 +994,91 @@ function WorkoutEditorModal({
   const [condition, setCondition] = useState(initialLog?.condition || {});
   const [note, setNote] = useState(initialLog?.note || '');
   const [exercises, setExercises] = useState(() =>
-    initialLog?.exercises
-      ? JSON.parse(JSON.stringify(initialLog.exercises))
-      : []
+    initialLog ? JSON.parse(JSON.stringify(initialLog.exercises)) : []
   );
 
   const [selectedPart, setSelectedPart] = useState(
     CATEGORY_META[initialLog?.category || 'push']?.defaultPart || 'chest'
   );
   const [newExName, setNewExName] = useState('');
-  const [newCustomLibExName, setNewCustomLibExName] = useState('');
   const [showAddCustomEx, setShowAddCustomEx] = useState(false);
-  const [managingCustomEx, setManagingCustomEx] = useState(null); // { partId, name }
+  const [newCustomLibExName, setNewCustomLibExName] = useState('');
+  const [managingCustomEx, setManagingCustomEx] = useState(null);
   const [renameExValue, setRenameExValue] = useState('');
-  const longPressTimerRef = React.useRef(null);
-  const longPressTriggeredRef = React.useRef(false);
+  const [openSupersetExId, setOpenSupersetExId] = useState(null);
   const [openRestSetId, setOpenRestSetId] = useState(null);
   const [openNoteSetIds, setOpenNoteSetIds] = useState({});
-  const [openSupersetExId, setOpenSupersetExId] = useState(null);
 
   const [dragIdx, setDragIdx] = useState(null);
   const [dropTarget, setDropTarget] = useState(null);
   const [touchPos, setTouchPos] = useState(null);
 
-  const groups = useMemo(() => groupExercisesForDisplay(exercises), [exercises]);
+  const longPressTimerRef = React.useRef(null);
+  const longPressTriggeredRef = React.useRef(false);
 
+  const hasMountedRef = React.useRef(false);
   useEffect(() => {
-    const payload = {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    onAutoSave?.({
       id: logId,
       date,
       category,
-      customCategory: category === 'other' ? customCategory : '',
+      customCategory,
       phase,
       condition,
       note,
       exercises,
-      label: initialLog?.label || '',
-    };
-    onAutoSave(payload);
+    });
   }, [date, category, customCategory, phase, condition, note, exercises]);
 
-  const handleAddExercise = (name, partId = selectedPart) => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
+  const groups = useMemo(() => groupExercisesForDisplay(exercises), [exercises]);
+
+  const handleAddExercise = (name, partId) => {
     const isCardio = partId === 'cardio';
-    const newEx = {
-      id: uid(),
-      name: trimmed,
-      unit: 'lb',
-      group: '',
-      isCardio,
-      duration: isCardio ? '30' : '',
-      speed: '',
-      incline: '',
-      detail: '',
-      sets: isCardio
-        ? []
-        : [{ id: uid(), weight: '', reps: '10', count: '3', rest: 0, tag: '', note: '' }],
-    };
+    const newEx = isCardio
+      ? {
+          id: uid(),
+          name,
+          group: '',
+          isCardio: true,
+          duration: '',
+          speed: '',
+          incline: '',
+          detail: '',
+          sets: [],
+        }
+      : {
+          id: uid(),
+          name,
+          unit: 'lb',
+          group: '',
+          isCardio: false,
+          sets: [{ id: uid(), weight: '', reps: '10', count: '3', rest: 90, tag: '', note: '' }],
+        };
     setExercises((prev) => [...prev, newEx]);
   };
 
   const handleUpdateExercise = (exId, patch) => {
-    setExercises((prev) =>
-      prev.map((ex) => (ex.id === exId ? { ...ex, ...patch } : ex))
-    );
+    setExercises((prev) => prev.map((ex) => (ex.id === exId ? { ...ex, ...patch } : ex)));
   };
 
   const handleRemoveExercise = (exId) => {
     setExercises((prev) => prev.filter((ex) => ex.id !== exId));
   };
 
-  const handleUpdateSet = (exId, setId, field, value) => {
-    setExercises((prev) =>
-      prev.map((ex) => {
-        if (ex.id !== exId) return ex;
-        return {
-          ...ex,
-          sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: value } : s)),
-        };
-      })
-    );
-  };
-
   const handleAddSet = (exId) => {
     setExercises((prev) =>
       prev.map((ex) => {
         if (ex.id !== exId) return ex;
-        const last = ex.sets[ex.sets.length - 1] || { weight: '', reps: '10', count: '1', rest: 0 };
+        const last = ex.sets[ex.sets.length - 1] || {
+          weight: '',
+          reps: '10',
+          count: '1',
+          rest: 90,
+        };
         return {
           ...ex,
           sets: [
@@ -1250,6 +1093,18 @@ function WorkoutEditorModal({
               note: '',
             },
           ],
+        };
+      })
+    );
+  };
+
+  const handleUpdateSet = (exId, setId, field, value) => {
+    setExercises((prev) =>
+      prev.map((ex) => {
+        if (ex.id !== exId) return ex;
+        return {
+          ...ex,
+          sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: value } : s)),
         };
       })
     );
@@ -1297,7 +1152,6 @@ function WorkoutEditorModal({
   };
 
   const handleTouchStart = (e, idx) => {
-    if (e.cancelable) e.preventDefault();
     const touch = e.touches[0];
     setDragIdx(idx);
     setTouchPos({ x: touch.clientX, y: touch.clientY });
@@ -1305,18 +1159,17 @@ function WorkoutEditorModal({
 
   const handleTouchMove = (e) => {
     if (dragIdx === null) return;
-    if (e.cancelable) e.preventDefault();
     const touch = e.touches[0];
     setTouchPos({ x: touch.clientX, y: touch.clientY });
     const el = document.elementFromPoint(touch.clientX, touch.clientY);
     const card = el?.closest('[data-editor-drag-idx]');
-    if (!card) return;
-    const idx = Number(card.getAttribute('data-editor-drag-idx'));
-    if (isNaN(idx) || idx === dragIdx) return;
-    const rect = card.getBoundingClientRect();
-    const position = touch.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-    if (dropTarget?.idx !== idx || dropTarget?.position !== position) {
-      setDropTarget({ idx, position });
+    if (card) {
+      const targetIdx = parseInt(card.getAttribute('data-editor-drag-idx'), 10);
+      if (!isNaN(targetIdx) && targetIdx !== dragIdx) {
+        const rect = card.getBoundingClientRect();
+        const position = touch.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+        setDropTarget({ idx: targetIdx, position });
+      }
     }
   };
 
@@ -2881,7 +2734,23 @@ export default function App() {
       showToast('已登入 Google，開始雲端同步！');
     } catch (err) {
       console.warn('Login error:', err);
-      showToast('登入取消或失敗，請確認網域已加入授權');
+      if (
+        err?.code === 'auth/popup-blocked' ||
+        err?.code === 'auth/popup-closed-by-user' ||
+        err?.code === 'auth/cancelled-popup-request'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          console.warn('Redirect login error:', redirectErr);
+        }
+      }
+      if (err?.code === 'auth/unauthorized-domain') {
+        showToast('網域未授權！請到 Firebase 加入此網址');
+      } else {
+        showToast(`登入失敗（${err?.code || '未知錯誤'}）`);
+      }
     }
   };
 
