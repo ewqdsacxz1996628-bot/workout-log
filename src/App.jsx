@@ -2667,11 +2667,15 @@ export default function App() {
       (snap) => {
         if (snap.exists()) {
           const data = snap.data();
+          // 標記接下來這次 React state 更新來自雲端，避免觸發回寫迴圈
           isApplyingRemoteRef.current = true;
           if (Array.isArray(data.logs)) setLogs(data.logs);
           if (data.exerciseLibrary) setExerciseLibrary(data.exerciseLibrary);
           if (Array.isArray(data.bodyMetrics)) setBodyMetrics(data.bodyMetrics);
-          isApplyingRemoteRef.current = false;
+          // 延遲清除旗標，確保 React useEffect 已執行完畢
+          setTimeout(() => {
+            isApplyingRemoteRef.current = false;
+          }, 300);
         }
         cloudLoadedRef.current = true;
         setSyncStatus('synced');
@@ -2685,47 +2689,55 @@ export default function App() {
     return () => unsub();
   }, [targetUid]);
 
-  // 當本人有登入時，直接寫入雲端（已啟用 Long Polling，穩定不卡頓）
-  const saveToCloud = async (patch) => {
+  // 當本人有登入且確實修改資料時，直接寫入雲端（防抖 400ms，避免連打一直轉圈）
+  const saveTimerRef = React.useRef(null);
+  const pendingPatchRef = React.useRef({});
+
+  const saveToCloud = (patch) => {
     if (!user || sharedUid || isApplyingRemoteRef.current) return;
-    try {
-      setSyncStatus('syncing');
-      const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
-      await setDoc(
-        ref,
-        {
-          ...patch,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-      setSyncStatus('synced');
-    } catch (err) {
-      console.warn('Firestore write error:', err);
-      setSyncStatus('error');
-      showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
-    }
+    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
+    clearTimeout(saveTimerRef.current);
+    setSyncStatus('syncing');
+    saveTimerRef.current = setTimeout(async () => {
+      const payload = { ...pendingPatchRef.current, updatedAt: new Date().toISOString() };
+      pendingPatchRef.current = {};
+      try {
+        const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
+        await setDoc(ref, payload, { merge: true });
+        setSyncStatus('synced');
+      } catch (err) {
+        console.warn('Firestore write error:', err);
+        setSyncStatus('error');
+        showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
+      }
+    }, 400);
   };
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
     } catch {}
-    if (user && !sharedUid && cloudLoadedRef.current) saveToCloud({ logs });
+    if (user && !sharedUid && cloudLoadedRef.current && !isApplyingRemoteRef.current) {
+      saveToCloud({ logs });
+    }
   }, [logs]);
 
   useEffect(() => {
     try {
       localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(exerciseLibrary));
     } catch {}
-    if (user && !sharedUid && cloudLoadedRef.current) saveToCloud({ exerciseLibrary });
+    if (user && !sharedUid && cloudLoadedRef.current && !isApplyingRemoteRef.current) {
+      saveToCloud({ exerciseLibrary });
+    }
   }, [exerciseLibrary]);
 
   useEffect(() => {
     try {
       localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(bodyMetrics));
     } catch {}
-    if (user && !sharedUid && cloudLoadedRef.current) saveToCloud({ bodyMetrics });
+    if (user && !sharedUid && cloudLoadedRef.current && !isApplyingRemoteRef.current) {
+      saveToCloud({ bodyMetrics });
+    }
   }, [bodyMetrics]);
 
   const handleGoogleLogin = async () => {
