@@ -290,6 +290,13 @@ const INITIAL_BODY_METRICS = [
 
 const uid = () => Math.random().toString(36).slice(2, 9);
 
+const toHalfWidthNumber = (str) => {
+  if (typeof str !== 'string') return str;
+  return str
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/．/g, '.');
+};
+
 const getTodayStr = () => {
   const d = new Date();
   const y = d.getFullYear();
@@ -570,11 +577,15 @@ function AccordionWorkoutCard({
   const groups = useMemo(() => groupExercisesForDisplay(log.exercises), [log.exercises]);
 
   const handleInlineSetUpdate = (exId, setId, field, value) => {
+    const normalizedValue =
+      field === 'weight' || field === 'reps' || field === 'count'
+        ? toHalfWidthNumber(value)
+        : value;
     const nextExercises = log.exercises.map((ex) => {
       if (ex.id !== exId) return ex;
       return {
         ...ex,
-        sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: value } : s)),
+        sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: normalizedValue } : s)),
       };
     });
     onUpdateLog({ ...log, exercises: nextExercises });
@@ -1063,7 +1074,11 @@ function WorkoutEditorModal({
   };
 
   const handleUpdateExercise = (exId, patch) => {
-    setExercises((prev) => prev.map((ex) => (ex.id === exId ? { ...ex, ...patch } : ex)));
+    const nextPatch = { ...patch };
+    if (nextPatch.duration !== undefined) nextPatch.duration = toHalfWidthNumber(nextPatch.duration);
+    if (nextPatch.speed !== undefined) nextPatch.speed = toHalfWidthNumber(nextPatch.speed);
+    if (nextPatch.incline !== undefined) nextPatch.incline = toHalfWidthNumber(nextPatch.incline);
+    setExercises((prev) => prev.map((ex) => (ex.id === exId ? { ...ex, ...nextPatch } : ex)));
   };
 
   const handleRemoveExercise = (exId) => {
@@ -1100,12 +1115,16 @@ function WorkoutEditorModal({
   };
 
   const handleUpdateSet = (exId, setId, field, value) => {
+    const normalizedValue =
+      field === 'weight' || field === 'reps' || field === 'count'
+        ? toHalfWidthNumber(value)
+        : value;
     setExercises((prev) =>
       prev.map((ex) => {
         if (ex.id !== exId) return ex;
         return {
           ...ex,
-          sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: value } : s)),
+          sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: normalizedValue } : s)),
         };
       })
     );
@@ -2090,7 +2109,27 @@ function BodyMetricModal({ initialMetric, onSave, onClose }) {
               type="text"
               placeholder="如 71.5"
               value={weight}
-              onChange={(e) => setWeight(e.target.value)}
+              onChange={(e) => setWeight(toHalfWidthNumber(e.target.value))}
+              className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">體脂率 (%)</label>
+            <input
+              type="text"
+              placeholder="如 17.6"
+              value={bodyFat}
+              onChange={(e) => setBodyFat(toHalfWidthNumber(e.target.value))}
+              className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">骨骼肌 (kg)</label>
+            <input
+              type="text"
+              placeholder="如 33.8"
+              value={muscleMass}
+              onChange={(e) => setMuscleMass(toHalfWidthNumber(e.target.value))}
               className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
             />
           </div>
