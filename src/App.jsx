@@ -2669,9 +2669,7 @@ export default function App() {
           if (Array.isArray(data.logs)) setLogs(data.logs);
           if (data.exerciseLibrary) setExerciseLibrary(data.exerciseLibrary);
           if (Array.isArray(data.bodyMetrics)) setBodyMetrics(data.bodyMetrics);
-          setTimeout(() => {
-            isApplyingRemoteRef.current = false;
-          }, 0);
+          isApplyingRemoteRef.current = false;
         }
         cloudLoadedRef.current = true;
         setSyncStatus('synced');
@@ -2679,19 +2677,19 @@ export default function App() {
       (err) => {
         console.warn('Firestore read error:', err);
         setSyncStatus('error');
-        showToast('讀取雲端資料失敗，請檢查 Firestore 規則');
+        showToast(`讀取雲端資料失敗：${err?.code || '請檢查 Firestore 規則'}`);
       }
     );
     return () => unsub();
   }, [targetUid]);
 
-  // 當本人有登入且「已讀取完雲端資料」時，自動寫入變動的欄位
+  // 當本人有登入時，直接寫入雲端並加上 8 秒逾時保護（避免卡在「同步中...」）
   const saveToCloud = async (patch) => {
-    if (!user || sharedUid || !cloudLoadedRef.current || isApplyingRemoteRef.current) return;
+    if (!user || sharedUid || isApplyingRemoteRef.current) return;
     try {
       setSyncStatus('syncing');
       const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
-      await setDoc(
+      const writePromise = setDoc(
         ref,
         {
           ...patch,
@@ -2699,11 +2697,19 @@ export default function App() {
         },
         { merge: true }
       );
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('timeout')), 8000)
+      );
+      await Promise.race([writePromise, timeoutPromise]);
       setSyncStatus('synced');
     } catch (err) {
       console.warn('Firestore write error:', err);
       setSyncStatus('error');
-      showToast('雲端儲存失敗！請檢查 Firestore 安全性規則');
+      if (err?.message === 'timeout') {
+        showToast('雲端同步逾時，請檢查網路或重新整理');
+      } else {
+        showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
+      }
     }
   };
 
@@ -2711,21 +2717,21 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
     } catch {}
-    if (user && !sharedUid) saveToCloud({ logs });
+    if (user && !sharedUid && cloudLoadedRef.current) saveToCloud({ logs });
   }, [logs]);
 
   useEffect(() => {
     try {
       localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(exerciseLibrary));
     } catch {}
-    if (user && !sharedUid) saveToCloud({ exerciseLibrary });
+    if (user && !sharedUid && cloudLoadedRef.current) saveToCloud({ exerciseLibrary });
   }, [exerciseLibrary]);
 
   useEffect(() => {
     try {
       localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(bodyMetrics));
     } catch {}
-    if (user && !sharedUid) saveToCloud({ bodyMetrics });
+    if (user && !sharedUid && cloudLoadedRef.current) saveToCloud({ bodyMetrics });
   }, [bodyMetrics]);
 
   const handleGoogleLogin = async () => {
