@@ -9,7 +9,7 @@ import {
   onAuthStateChanged,
 } from 'firebase/auth';
 import {
-  getFirestore,
+  initializeFirestore,
   doc,
   setDoc,
   onSnapshot,
@@ -59,7 +59,9 @@ const firebaseConfig = {
 
 const firebaseApp = initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
-const db = getFirestore(firebaseApp);
+const db = initializeFirestore(firebaseApp, {
+  experimentalForceLongPolling: true,
+});
 const googleProvider = new GoogleAuthProvider();
 const APP_ID = 'workout-log-v1';
 
@@ -597,11 +599,11 @@ function AccordionWorkoutCard({
         tag: '',
         note: '',
       };
-      setOriginalSetSnapshot({ ...newSet });
-      setEditingSetId(newSet.id);
       return { ...ex, sets: [...ex.sets, newSet] };
     });
     onUpdateLog({ ...log, exercises: nextExercises });
+    setOriginalSetSnapshot({ ...newSet });
+    setEditingSetId(newSet.id);
   };
 
   const handleInlineRemoveSet = (exId, setId) => {
@@ -2683,13 +2685,13 @@ export default function App() {
     return () => unsub();
   }, [targetUid]);
 
-  // 當本人有登入時，直接寫入雲端並加上 8 秒逾時保護（避免卡在「同步中...」）
+  // 當本人有登入時，直接寫入雲端（已啟用 Long Polling，穩定不卡頓）
   const saveToCloud = async (patch) => {
     if (!user || sharedUid || isApplyingRemoteRef.current) return;
     try {
       setSyncStatus('syncing');
       const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
-      const writePromise = setDoc(
+      await setDoc(
         ref,
         {
           ...patch,
@@ -2697,19 +2699,11 @@ export default function App() {
         },
         { merge: true }
       );
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('timeout')), 8000)
-      );
-      await Promise.race([writePromise, timeoutPromise]);
       setSyncStatus('synced');
     } catch (err) {
       console.warn('Firestore write error:', err);
       setSyncStatus('error');
-      if (err?.message === 'timeout') {
-        showToast('雲端同步逾時，請檢查網路或重新整理');
-      } else {
-        showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
-      }
+      showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
     }
   };
 
