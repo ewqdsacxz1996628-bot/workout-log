@@ -2595,62 +2595,62 @@ export default function App() {
       setIsCoachView(true);
     }
   }, [sharedUid]);
-
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-    });
-    return () => unsub();
-  }, []);
-
-  const targetUid = sharedUid || user?.uid || null;
-
-  useEffect(() => {
-    if (!targetUid) {
-      setSyncStatus('local');
-      return;
+  // 把物件轉成 Firestore REST API 格式的小工具
+  const toFirestoreValue = (val) => {
+    if (val === null || val === undefined) return { nullValue: null };
+    if (typeof val === 'boolean') return { booleanValue: val };
+    if (typeof val === 'number') {
+      return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
     }
-    const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', targetUid);
-    const unsub = onSnapshot(
-      ref,
-      (snap) => {
-        if (snap.exists()) {
-          if (Date.now() - lastLocalEditRef.current < 10000) return;
-          const data = snap.data();
-          if (Array.isArray(data.logs)) setLogs(data.logs);
-          if (data.exerciseLibrary) setExerciseLibrary(data.exerciseLibrary);
-          if (Array.isArray(data.bodyMetrics)) setBodyMetrics(data.bodyMetrics);
-        }
-        setSyncStatus('synced');
-      },
-      (err) => {
-        console.warn('Firestore read error:', err);
-        setSyncStatus('error');
-        showToast('讀取雲端資料失敗，請檢查 Firestore 規則');
-      }
-    );
-    return () => unsub();
-  }, [targetUid]);
+    if (typeof val === 'string') return { stringValue: val };
+    if (Array.isArray(val)) {
+      return { arrayValue: { values: val.map(toFirestoreValue) } };
+    }
+    if (typeof val === 'object') {
+      const fields = {};
+      Object.entries(val).forEach(([k, v]) => {
+        if (v !== undefined) fields[k] = toFirestoreValue(v);
+      });
+      return { mapValue: { fields } };
+    }
+    return { stringValue: String(val) };
+  };
 
   const saveToCloud = async (patch) => {
     if (!user || sharedUid) return;
     lastLocalEditRef.current = Date.now();
     try {
       setSyncStatus('syncing');
-      const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
-      await setDoc(
-        ref,
-        {
-          ...patch,
-          updatedAt: new Date().toISOString(),
+      const token = await user.getIdToken();
+      const docPath = `artifacts/${APP_ID}/public/data/users_backup/${user.uid}`;
+      const payload = { ...patch, updatedAt: new Date().toISOString() };
+      const updateMask = Object.keys(payload)
+        .map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
+        .join('&');
+      const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/${docPath}?${updateMask}`;
+      const fields = {};
+      Object.entries(payload).forEach(([k, v]) => {
+        fields[k] = toFirestoreValue(v);
+      });
+
+      const res = await fetch(url, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
         },
-        { merge: true }
-      );
+        body: JSON.stringify({ fields }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`HTTP ${res.status}: ${errText}`);
+      }
       setSyncStatus('synced');
     } catch (err) {
       console.warn('Firestore write error:', err);
       setSyncStatus('error');
-      showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
+      showToast(`雲端儲存失敗（${err?.message?.slice(0, 40) || '未知錯誤'}）`);
     }
   };
 
