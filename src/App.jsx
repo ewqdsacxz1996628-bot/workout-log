@@ -11,7 +11,6 @@ import {
 import {
   getFirestore,
   doc,
-  setDoc,
   onSnapshot,
 } from 'firebase/firestore';
 import {
@@ -276,6 +275,7 @@ const REST_SECS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
 const STORAGE_KEY = 'workout_log_app_v3_data';
 const EXERCISE_LIB_KEY = 'workout_log_app_v3_exercise_lib';
 const BODY_METRICS_KEY = 'workout_log_app_v3_body_metrics';
+const LOCAL_UPDATED_AT_KEY = 'workout_log_app_v3_updated_at';
 
 const INITIAL_BODY_METRICS = [
   { id: 'bm-1', date: '2026-10-22', weight: '72.4', bodyFat: '18.5', muscleMass: '33.2', note: '' },
@@ -406,7 +406,9 @@ const formatAltWeightHint = (val, unit) => {
 
 const toggleNoteTagText = (currentNote, label) => {
   const text = (currentNote || '').trim();
-  const parts = text ? text.split(/\s*[,、，]\s*/).filter(Boolean) : [];
+  const parts = text
+    ? text.split(/\s*[,、，]\s*/).filter(Boolean)
+    : [];
   const exists = parts.includes(label);
   const nextParts = exists ? parts.filter((p) => p !== label) : [...parts, label];
   return nextParts.join('、');
@@ -420,6 +422,26 @@ const findBodyPartForExercise = (name, customExercises = {}) => {
     if (Array.isArray(list) && list.includes(name)) return partId;
   }
   return 'other';
+};
+
+const toFirestoreValue = (val) => {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (typeof val === 'string') return { stringValue: val };
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map(toFirestoreValue) } };
+  }
+  if (typeof val === 'object') {
+    const fields = {};
+    Object.entries(val).forEach(([k, v]) => {
+      if (v !== undefined) fields[k] = toFirestoreValue(v);
+    });
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
 };
 
 // ==========================================
@@ -962,6 +984,7 @@ function WorkoutEditorModal({
   onRenameCustomInLibrary,
   onDeleteCustomFromLibrary,
   onAutoSave,
+  onCancel,
   onClose,
 }) {
   const [logId] = useState(() => initialLog?.id || `log-${uid()}`);
@@ -1187,6 +1210,7 @@ function WorkoutEditorModal({
         onClick={(e) => e.stopPropagation()}
         className="bg-[#FFFDF9] w-full max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-orange-100 flex flex-col overflow-hidden"
       >
+        {/* Header */}
         <div className="px-5 py-3.5 bg-white border-b border-orange-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-bold text-slate-900">
@@ -1205,6 +1229,7 @@ function WorkoutEditorModal({
           </button>
         </div>
 
+        {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
           <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3 shadow-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1889,7 +1914,14 @@ function WorkoutEditorModal({
           </div>
         </div>
 
-        <div className="px-5 py-3 bg-white border-t border-orange-100 flex justify-end shrink-0">
+        <div className="px-5 py-3 bg-white border-t border-orange-100 flex justify-end gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onCancel?.(logId)}
+            className="px-5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 cursor-pointer"
+          >
+            取消
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -2461,9 +2493,8 @@ export default function App() {
 
   const [user, setUser] = useState(null);
   const [syncStatus, setSyncStatus] = useState('local');
-  const lastLocalEditRef = React.useRef(0);
-  const pendingCloudPatchRef = React.useRef({});
-  const cloudSaveTimerRef = React.useRef(null);
+  const saveTimerRef = React.useRef(null);
+  const pendingPatchRef = React.useRef({});
 
   const [logs, setLogs] = useState(() => {
     try {
@@ -2563,6 +2594,19 @@ export default function App() {
     return INITIAL_BODY_METRICS;
   });
 
+  const logsRef = React.useRef(logs);
+  const libRef = React.useRef(exerciseLibrary);
+  const metricsRef = React.useRef(bodyMetrics);
+  useEffect(() => {
+    logsRef.current = logs;
+  }, [logs]);
+  useEffect(() => {
+    libRef.current = exerciseLibrary;
+  }, [exerciseLibrary]);
+  useEffect(() => {
+    metricsRef.current = bodyMetrics;
+  }, [bodyMetrics]);
+
   const [activeTab, setActiveTab] = useState('logs');
   const [isCoachView, setIsCoachView] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
@@ -2592,84 +2636,30 @@ export default function App() {
     setTimeout(() => setToast(''), 2500);
   };
 
-  useEffect(() => {
-    if (sharedUid) {
-      setIsCoachView(true);
-    }
-  }, [sharedUid]);
-
-  // 監聽 Google 登入狀態
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-    });
-    return () => unsub();
-  }, []);
-
-  // 雲端即時監聽（自己的資料 或 教練透過分享連結讀取）
-  const targetUid = sharedUid || user?.uid || null;
-
-  useEffect(() => {
-    if (!targetUid) {
-      setSyncStatus('local');
-      return;
-    }
-    const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', targetUid);
-    const unsub = onSnapshot(
-      ref,
-      (snap) => {
-        // 若剛在 5 秒內有本地修改，避免舊的雲端快照蓋回畫面
-        if (Date.now() - lastLocalEditRef.current < 5000) return;
-        if (snap.exists() && !snap.metadata.hasPendingWrites) {
-          const data = snap.data();
-          if (Array.isArray(data.logs)) setLogs(data.logs);
-          if (data.exerciseLibrary) setExerciseLibrary(data.exerciseLibrary);
-          if (Array.isArray(data.bodyMetrics)) setBodyMetrics(data.bodyMetrics);
-        }
-        setSyncStatus('synced');
-      },
-      (err) => {
-        console.warn('Firestore read error:', err);
-        setSyncStatus('error');
-        showToast('讀取雲端資料失敗，請檢查 Firestore 規則');
-      }
-    );
-    return () => unsub();
-  }, [targetUid]);
-
-  // 把物件轉成 Firestore REST API 格式的小工具
-  const toFirestoreValue = (val) => {
-    if (val === null || val === undefined) return { nullValue: null };
-    if (typeof val === 'boolean') return { booleanValue: val };
-    if (typeof val === 'number') {
-      return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
-    }
-    if (typeof val === 'string') return { stringValue: val };
-    if (Array.isArray(val)) {
-      return { arrayValue: { values: val.map(toFirestoreValue) } };
-    }
-    if (typeof val === 'object') {
-      const fields = {};
-      Object.entries(val).forEach(([k, v]) => {
-        if (v !== undefined) fields[k] = toFirestoreValue(v);
-      });
-      return { mapValue: { fields } };
-    }
-    return { stringValue: String(val) };
+  const markLocalUpdated = () => {
+    const nowIso = new Date().toISOString();
+    try {
+      localStorage.setItem(LOCAL_UPDATED_AT_KEY, nowIso);
+    } catch {}
+    return nowIso;
   };
 
-  const flushCloudSave = async () => {
+  const flushCloudSave = async (overridePatch = null) => {
     if (!user || sharedUid) return;
-    const patch = { ...pendingCloudPatchRef.current };
-    pendingCloudPatchRef.current = {};
-    if (Object.keys(patch).length === 0) return;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const patch = overridePatch || pendingPatchRef.current;
+    if (!patch || Object.keys(patch).length === 0) return;
+    if (!overridePatch) pendingPatchRef.current = {};
 
-    lastLocalEditRef.current = Date.now();
+    const updatedAt = markLocalUpdated();
     try {
       setSyncStatus('syncing');
       const token = await user.getIdToken();
       const docPath = `artifacts/${APP_ID}/public/data/users_backup/${user.uid}`;
-      const payload = { ...patch, updatedAt: new Date().toISOString() };
+      const payload = { ...patch, updatedAt };
       const updateMask = Object.keys(payload)
         .map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
         .join('&');
@@ -2689,9 +2679,6 @@ export default function App() {
       });
 
       if (!res.ok) {
-        if (res.status === 429) {
-          throw new Error('429 寫入次數過多或今日免費額度已滿');
-        }
         const errText = await res.text();
         throw new Error(`HTTP ${res.status}: ${errText}`);
       }
@@ -2699,59 +2686,110 @@ export default function App() {
     } catch (err) {
       console.warn('Firestore write error:', err);
       setSyncStatus('error');
-      showToast(`雲端儲存失敗（${err?.message?.slice(0, 40) || '未知錯誤'}）`);
+      const isQuota = String(err?.message || '').includes('429');
+      showToast(
+        isQuota
+          ? '雲端儲存失敗（429 寫入次數過多或今日免費額度已滿）'
+          : `雲端儲存失敗（${err?.message?.slice(0, 40) || '未知錯誤'}）`
+      );
     }
   };
 
-  const saveToCloud = (patch, immediate = false) => {
+  const scheduleCloudSave = (patch) => {
+    markLocalUpdated();
     if (!user || sharedUid) return;
-    lastLocalEditRef.current = Date.now();
-    pendingCloudPatchRef.current = {
-      ...pendingCloudPatchRef.current,
-      ...patch,
-    };
+    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
     setSyncStatus('syncing');
-    if (cloudSaveTimerRef.current) {
-      clearTimeout(cloudSaveTimerRef.current);
-      cloudSaveTimerRef.current = null;
-    }
-    if (immediate) {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
       flushCloudSave();
-    } else {
-      cloudSaveTimerRef.current = setTimeout(() => {
-        flushCloudSave();
-      }, 1200);
+    }, 1200);
+  };
+
+  useEffect(() => {
+    if (sharedUid) {
+      setIsCoachView(true);
     }
-  };
+  }, [sharedUid]);
 
-  const persistLogs = (nextLogs) => {
-    setLogs(nextLogs);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextLogs));
-    } catch {}
-    saveToCloud({ logs: nextLogs });
-  };
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+    });
+    return () => unsub();
+  }, []);
 
-  const persistLibrary = (nextLib) => {
-    setExerciseLibrary(nextLib);
-    try {
-      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(nextLib));
-    } catch {}
-    saveToCloud({ exerciseLibrary: nextLib });
-  };
+  const targetUid = sharedUid || user?.uid || null;
 
-  const persistBodyMetrics = (nextMetrics) => {
-    setBodyMetrics(nextMetrics);
-    try {
-      localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(nextMetrics));
-    } catch {}
-    saveToCloud({ bodyMetrics: nextMetrics });
-  };
+  useEffect(() => {
+    if (!targetUid) {
+      setSyncStatus('local');
+      return;
+    }
+    const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', targetUid);
+    const unsub = onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists()) {
+          setSyncStatus('synced');
+          return;
+        }
+        if (snap.metadata.hasPendingWrites) return;
+        const data = snap.data();
+        const remoteMs = data.updatedAt ? Date.parse(data.updatedAt) : 0;
+        let localMs = 0;
+        try {
+          const localIso = localStorage.getItem(LOCAL_UPDATED_AT_KEY);
+          if (localIso) localMs = Date.parse(localIso);
+        } catch {}
+
+        if (!sharedUid && localMs > remoteMs && remoteMs > 0) {
+          flushCloudSave({
+            logs: logsRef.current,
+            exerciseLibrary: libRef.current,
+            bodyMetrics: metricsRef.current,
+          });
+          return;
+        }
+
+        if (Array.isArray(data.logs)) {
+          setLogs(data.logs);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(data.logs));
+          } catch {}
+        }
+        if (data.exerciseLibrary) {
+          setExerciseLibrary(data.exerciseLibrary);
+          try {
+            localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(data.exerciseLibrary));
+          } catch {}
+        }
+        if (Array.isArray(data.bodyMetrics)) {
+          setBodyMetrics(data.bodyMetrics);
+          try {
+            localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(data.bodyMetrics));
+          } catch {}
+        }
+        if (data.updatedAt) {
+          try {
+            localStorage.setItem(LOCAL_UPDATED_AT_KEY, data.updatedAt);
+          } catch {}
+        }
+        setSyncStatus('synced');
+      },
+      (err) => {
+        console.warn('Firestore read error:', err);
+        setSyncStatus('error');
+        showToast('讀取雲端資料失敗，請檢查 Firestore 規則');
+      }
+    );
+    return () => unsub();
+  }, [targetUid, sharedUid]);
 
   const handleGoogleLogin = async () => {
     const ua = navigator.userAgent || '';
-    if (/Line|FBAN|FBAV|Instagram/i.test(ua)) {
-      showToast('請點右下角改用 Safari / Chrome 開啟再登入！');
+    if (/Line\/|FBAN|FBAV|Instagram/i.test(ua)) {
+      showToast('請改用 Safari / Chrome 瀏覽器開啟此網址再登入 Google！');
       return;
     }
     try {
@@ -2828,16 +2866,42 @@ export default function App() {
   };
 
   const handleAutoSaveLog = (updated) => {
-    const exists = logs.some((l) => l.id === updated.id);
-    const nextLogs = exists
-      ? logs.map((l) => (l.id === updated.id ? { ...l, ...updated } : l))
-      : [updated, ...logs];
-    persistLogs(nextLogs);
+    const exists = logsRef.current.some((l) => l.id === updated.id);
+    const next = exists
+      ? logsRef.current.map((l) => (l.id === updated.id ? { ...l, ...updated } : l))
+      : [updated, ...logsRef.current];
+    logsRef.current = next;
+    setLogs(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    scheduleCloudSave({ logs: next });
+  };
+
+  const handleCancelEditLog = (draftId) => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingPatchRef.current = {};
+
+    const next = editingLog
+      ? logsRef.current.map((l) => (l.id === editingLog.id ? editingLog : l))
+      : logsRef.current.filter((l) => l.id !== draftId);
+
+    logsRef.current = next;
+    setLogs(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    setEditorOpen(false);
+    setEditingLog(null);
+    showToast('已取消修改');
   };
 
   const handleDuplicateLog = (log) => {
     const today = getTodayStr();
-    const sameDayCount = logs.filter((l) => l.date === today).length;
+    const sameDayCount = logsRef.current.filter((l) => l.date === today).length;
     const label =
       sameDayCount === 0 ? '' : sameDayCount === 1 ? '副本' : `副本 ${sameDayCount}`;
     const copy = {
@@ -2851,8 +2915,13 @@ export default function App() {
         sets: ex.sets.map((s) => ({ ...s, id: uid() })),
       })),
     };
-    const nextLogs = [copy, ...logs];
-    persistLogs(nextLogs);
+    const next = [copy, ...logsRef.current];
+    logsRef.current = next;
+    setLogs(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    scheduleCloudSave({ logs: next });
     setSelectedDate(null);
     setExpandedId(copy.id);
     showToast(label ? `已複製課表至今天（${label}）` : '已複製課表至今天');
@@ -2860,64 +2929,105 @@ export default function App() {
 
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
-    const nextLogs = logs.filter((l) => l.id !== deleteTarget.id);
-    persistLogs(nextLogs);
+    const next = logsRef.current.filter((l) => l.id !== deleteTarget.id);
+    logsRef.current = next;
+    setLogs(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    scheduleCloudSave({ logs: next });
     if (expandedId === deleteTarget.id) setExpandedId(null);
     setDeleteTarget(null);
     showToast('已刪除紀錄');
   };
 
   const handleReorderExercises = (logId, reordered) => {
-    const nextLogs = logs.map((l) => (l.id === logId ? { ...l, exercises: reordered } : l));
-    persistLogs(nextLogs);
+    const next = logsRef.current.map((l) =>
+      l.id === logId ? { ...l, exercises: reordered } : l
+    );
+    logsRef.current = next;
+    setLogs(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    scheduleCloudSave({ logs: next });
   };
 
   const handleAddCustomToLibrary = (partId, name) => {
-    const part = exerciseLibrary[partId];
+    const part = libRef.current[partId];
     if (!part || part.exercises.includes(name)) return;
-    persistLibrary({
-      ...exerciseLibrary,
+    const next = {
+      ...libRef.current,
       [partId]: { ...part, exercises: [...part.exercises, name] },
-    });
+    };
+    libRef.current = next;
+    setExerciseLibrary(next);
+    try {
+      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(next));
+    } catch {}
+    scheduleCloudSave({ exerciseLibrary: next });
   };
 
   const handleRenameCustomInLibrary = (partId, oldName, newName) => {
-    const part = exerciseLibrary[partId];
+    const part = libRef.current[partId];
     if (!part) return;
-    persistLibrary({
-      ...exerciseLibrary,
+    const next = {
+      ...libRef.current,
       [partId]: {
         ...part,
         exercises: part.exercises.map((n) => (n === oldName ? newName : n)),
       },
-    });
+    };
+    libRef.current = next;
+    setExerciseLibrary(next);
+    try {
+      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(next));
+    } catch {}
+    scheduleCloudSave({ exerciseLibrary: next });
     showToast(`已修改為「${newName}」`);
   };
 
   const handleDeleteCustomFromLibrary = (partId, name) => {
-    const part = exerciseLibrary[partId];
+    const part = libRef.current[partId];
     if (!part) return;
-    persistLibrary({
-      ...exerciseLibrary,
+    const next = {
+      ...libRef.current,
       [partId]: {
         ...part,
         exercises: part.exercises.filter((n) => n !== name),
       },
-    });
+    };
+    libRef.current = next;
+    setExerciseLibrary(next);
+    try {
+      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(next));
+    } catch {}
+    scheduleCloudSave({ exerciseLibrary: next });
     showToast(`已刪除常用動作「${name}」`);
   };
 
   const handleSaveBodyMetric = (metric) => {
-    const exists = bodyMetrics.some((m) => m.id === metric.id);
-    const nextMetrics = exists
-      ? bodyMetrics.map((m) => (m.id === metric.id ? metric : m))
-      : [metric, ...bodyMetrics];
-    persistBodyMetrics(nextMetrics);
+    const exists = metricsRef.current.some((m) => m.id === metric.id);
+    const next = exists
+      ? metricsRef.current.map((m) => (m.id === metric.id ? metric : m))
+      : [metric, ...metricsRef.current];
+    metricsRef.current = next;
+    setBodyMetrics(next);
+    try {
+      localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(next));
+    } catch {}
+    scheduleCloudSave({ bodyMetrics: next });
     showToast('已儲存身體量測紀錄');
   };
 
   const handleDeleteBodyMetric = (id) => {
-    persistBodyMetrics(bodyMetrics.filter((m) => m.id !== id));
+    const next = metricsRef.current.filter((m) => m.id !== id);
+    metricsRef.current = next;
+    setBodyMetrics(next);
+    try {
+      localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(next));
+    } catch {}
+    scheduleCloudSave({ bodyMetrics: next });
     showToast('已刪除量測紀錄');
   };
 
@@ -3602,14 +3712,11 @@ export default function App() {
           onRenameCustomInLibrary={handleRenameCustomInLibrary}
           onDeleteCustomFromLibrary={handleDeleteCustomFromLibrary}
           onAutoSave={handleAutoSaveLog}
+          onCancel={handleCancelEditLog}
           onClose={() => {
-            if (cloudSaveTimerRef.current) {
-              clearTimeout(cloudSaveTimerRef.current);
-              cloudSaveTimerRef.current = null;
-            }
-            flushCloudSave();
             setEditorOpen(false);
             setEditingLog(null);
+            flushCloudSave();
           }}
         />
       )}
