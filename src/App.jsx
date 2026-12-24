@@ -29,11 +29,8 @@ import {
   TrendingUp,
   Calendar,
   X,
-  RefreshCw,
   Dumbbell,
   Activity,
-  Flame,
-  Info,
   HeartPulse,
   MessageSquare,
   Clock,
@@ -279,8 +276,6 @@ const REST_MINS = [0, 1, 2, 3, 4, 5];
 const REST_SECS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
 
 const STORAGE_KEY = 'workout_log_app_v3_data';
-const SHARE_KEY = 'workout_log_app_v3_share';
-const CUSTOM_EX_KEY = 'workout_log_app_v3_custom_ex';
 const EXERCISE_LIB_KEY = 'workout_log_app_v3_exercise_lib';
 const BODY_METRICS_KEY = 'workout_log_app_v3_body_metrics';
 
@@ -534,7 +529,6 @@ function AccordionWorkoutCard({
 
   const [dragIdx, setDragIdx] = useState(null);
   const [dropTarget, setDropTarget] = useState(null);
-  const [touchPos, setTouchPos] = useState(null);
   const [editingSetId, setEditingSetId] = useState(null);
   const [originalSetSnapshot, setOriginalSetSnapshot] = useState(null);
   const [openRestId, setOpenRestId] = useState(null);
@@ -542,7 +536,6 @@ function AccordionWorkoutCard({
   useEffect(() => {
     if (!editingSetId) return;
     const handleOutsideClick = (e) => {
-      // 手機版（寬度 < 640px 或觸控操作）不支援點擊空白處完成編輯，需點擊打勾按鈕
       if (e.type === 'touchstart' || window.innerWidth < 640) return;
       if (!e.target.closest('[data-inline-editor-box="true"]')) {
         setEditingSetId(null);
@@ -599,11 +592,11 @@ function AccordionWorkoutCard({
         tag: '',
         note: '',
       };
+      setOriginalSetSnapshot({ ...newSet });
+      setEditingSetId(newSet.id);
       return { ...ex, sets: [...ex.sets, newSet] };
     });
     onUpdateLog({ ...log, exercises: nextExercises });
-    setOriginalSetSnapshot({ ...newSet });
-    setEditingSetId(newSet.id);
   };
 
   const handleInlineRemoveSet = (exId, setId) => {
@@ -645,22 +638,10 @@ function AccordionWorkoutCard({
     setDropTarget(null);
   };
 
-  const handleTouchEnd = () => {
-    if (dragIdx !== null && dropTarget) {
-      const reordered = reorderGroups(groups, dragIdx, dropTarget.idx, dropTarget.position);
-      if (reordered) onReorderExercises(log.id, reordered);
-    }
-    setDragIdx(null);
-    setDropTarget(null);
-    setTouchPos(null);
-  };
-
-  const draggingGroup = dragIdx !== null ? groups[dragIdx] : null;
   const conditionEntries = Object.entries(log.condition || {}).filter(([, v]) => v);
 
   return (
     <div className="bg-white rounded-2xl border border-orange-100 shadow-xs overflow-hidden transition-all">
-      {/* 卡片標頭（點擊展開/收合） */}
       <div
         onClick={onToggle}
         className="px-4 py-3.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-orange-50/30 transition-colors"
@@ -734,7 +715,6 @@ function AccordionWorkoutCard({
         </div>
       </div>
 
-      {/* 展開內容 */}
       {isExpanded && (
         <div className="px-4 pb-4 pt-2 border-t border-orange-50 space-y-3 bg-[#FFFDF9]/60">
           {groups.map((grp, gIdx) => {
@@ -1211,7 +1191,6 @@ function WorkoutEditorModal({
         onClick={(e) => e.stopPropagation()}
         className="bg-[#FFFDF9] w-full max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-orange-100 flex flex-col overflow-hidden"
       >
-        {/* Header */}
         <div className="px-5 py-3.5 bg-white border-b border-orange-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-bold text-slate-900">
@@ -1230,9 +1209,7 @@ function WorkoutEditorModal({
           </button>
         </div>
 
-        {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-          {/* 基本資訊 */}
           <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3 shadow-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -1298,13 +1275,11 @@ function WorkoutEditorModal({
             </div>
           </div>
 
-          {/* 快速加入動作 */}
           <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3 shadow-xs">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-700">快速加入動作</div>
             </div>
 
-            {/* 部位分類切換列 */}
             <div className="flex flex-wrap gap-1.5">
               {['chest', 'back', 'shoulder', 'legs', 'core', 'biceps', 'triceps', 'cardio']
                 .filter((id) => exerciseLibrary[id])
@@ -1327,7 +1302,6 @@ function WorkoutEditorModal({
                 })}
             </div>
 
-            {/* 常用動作清單（所有常用動作皆支援手機長按 / 電腦右鍵修改或刪除） */}
             <div className="flex flex-wrap items-center gap-1.5">
               {currentPartExercises.map((exName) => (
                 <button
@@ -1356,7 +1330,6 @@ function WorkoutEditorModal({
                 </button>
               ))}
 
-              {/* ＋新增常用動作：放在最後面，點擊後只出現一行下底線輸入框 */}
               {!showAddCustomEx ? (
                 <button
                   type="button"
@@ -1420,7 +1393,6 @@ function WorkoutEditorModal({
               )}
             </div>
 
-            {/* 單次加入自訂動作 */}
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -1450,7 +1422,6 @@ function WorkoutEditorModal({
             </div>
           </div>
 
-          {/* 訓練動作列表 */}
           <div className="space-y-3">
             {groups.length === 0 ? (
               <div className="bg-white rounded-2xl border border-dashed border-orange-200 p-6 text-center text-xs text-slate-400">
@@ -1485,7 +1456,6 @@ function WorkoutEditorModal({
 
                       return (
                         <div key={ex.id} className={i > 0 ? 'pt-3 space-y-2.5' : 'space-y-2.5'}>
-                          {/* 動作標題列 */}
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <span className="w-6 h-6 rounded-full bg-orange-100 text-orange-700 text-xs font-bold flex items-center justify-center shrink-0">
@@ -1509,7 +1479,6 @@ function WorkoutEditorModal({
                             )}
                           </div>
 
-                          {/* 控制列：超級組、單位、刪除 */}
                           <div className="flex items-center gap-2 flex-wrap relative">
                             <button
                               type="button"
@@ -1621,7 +1590,6 @@ function WorkoutEditorModal({
                             </button>
                           </div>
 
-                          {/* 內容區：有氧 or 重訓組別 */}
                           {ex.isCardio ? (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                               <div className="relative">
@@ -1681,7 +1649,6 @@ function WorkoutEditorModal({
                                 return (
                                   <div key={s.id} className="space-y-1.5">
                                     <div className="flex items-start gap-1.5 flex-wrap">
-                                      {/* 重量 */}
                                       <div className="flex flex-col">
                                         <div className="relative w-20">
                                           <input
@@ -1704,7 +1671,6 @@ function WorkoutEditorModal({
                                         )}
                                       </div>
 
-                                      {/* 次數 */}
                                       <div className="relative w-16">
                                         <input
                                           type="text"
@@ -1720,7 +1686,6 @@ function WorkoutEditorModal({
                                         </span>
                                       </div>
 
-                                      {/* 組數 */}
                                       <div className="relative w-16">
                                         <input
                                           type="text"
@@ -1736,7 +1701,6 @@ function WorkoutEditorModal({
                                         </span>
                                       </div>
 
-                                      {/* 休息時間 */}
                                       <div className="relative shrink-0">
                                         <button
                                           type="button"
@@ -1759,7 +1723,6 @@ function WorkoutEditorModal({
                                         )}
                                       </div>
 
-                                      {/* 展開備註／強度標籤 ＋ 按鈕 */}
                                       <button
                                         type="button"
                                         onClick={() =>
@@ -1778,7 +1741,6 @@ function WorkoutEditorModal({
                                         <Plus className="w-3.5 h-3.5" />
                                       </button>
 
-                                      {/* 電腦版：備註輸入框直接放在「＋」旁邊 */}
                                       {isNoteOpen && (
                                         <input
                                           type="text"
@@ -1805,7 +1767,6 @@ function WorkoutEditorModal({
 
                                     {isNoteOpen && (
                                       <div className="space-y-1.5 pl-0.5">
-                                        {/* 手機版：備註輸入框在下方展開 */}
                                         <input
                                           type="text"
                                           placeholder="備註..."
@@ -1879,7 +1840,6 @@ function WorkoutEditorModal({
             )}
           </div>
 
-          {/* 身體狀況紀錄 */}
           <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-3 shadow-xs">
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
               <HeartPulse className="w-4 h-4 text-orange-500" />
@@ -1918,7 +1878,6 @@ function WorkoutEditorModal({
             </div>
           </div>
 
-          {/* 整體心得備註 */}
           <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-2 shadow-xs">
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
               <MessageSquare className="w-4 h-4 text-orange-400" />
@@ -1934,7 +1893,6 @@ function WorkoutEditorModal({
           </div>
         </div>
 
-        {/* Footer */}
         <div className="px-5 py-3 bg-white border-t border-orange-100 flex justify-end shrink-0">
           <button
             type="button"
@@ -1945,7 +1903,6 @@ function WorkoutEditorModal({
           </button>
         </div>
 
-        {/* 長按 / 右鍵管理常用動作彈窗 */}
         {managingCustomEx && (
           <div
             onClick={() => setManagingCustomEx(null)}
@@ -2005,7 +1962,6 @@ function WorkoutEditorModal({
           </div>
         )}
 
-        {/* 手機觸控拖曳時的即時跟隨浮動卡片 */}
         {draggingGroup && touchPos && (
           <div
             style={{
@@ -2498,7 +2454,6 @@ function TrendsView({
 }
 
 export default function App() {
-  // 偵測網址是否有 ?share=uid（教練唯讀分享模式）
   const sharedUid = useMemo(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -2509,10 +2464,7 @@ export default function App() {
   }, []);
 
   const [user, setUser] = useState(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [syncStatus, setSyncStatus] = useState('local'); // 'local' | 'syncing' | 'synced' | 'error'
-  const cloudLoadedRef = React.useRef(false);
-  const isApplyingRemoteRef = React.useRef(false);
+  const [syncStatus, setSyncStatus] = useState('local');
 
   const [logs, setLogs] = useState(() => {
     try {
@@ -2636,28 +2588,28 @@ export default function App() {
   const [editingMetric, setEditingMetric] = useState(null);
   const [toast, setToast] = useState('');
 
-  // 若透過 ?share=uid 打開，強制鎖定為教練視角
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 2500);
+  };
+
   useEffect(() => {
     if (sharedUid) {
       setIsCoachView(true);
     }
   }, [sharedUid]);
 
-  // 監聽 Google 登入狀態
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
-      setAuthReady(true);
     });
     return () => unsub();
   }, []);
 
-  // 雲端即時監聽（自己的資料 或 教練透過分享連結讀取）
   const targetUid = sharedUid || user?.uid || null;
 
   useEffect(() => {
     if (!targetUid) {
-      cloudLoadedRef.current = false;
       setSyncStatus('local');
       return;
     }
@@ -2667,62 +2619,63 @@ export default function App() {
       (snap) => {
         if (snap.exists()) {
           const data = snap.data();
-          // 標記接下來這次 React state 更新來自雲端，避免觸發回寫迴圈
-          isApplyingRemoteRef.current = true;
-          if (Array.isArray(data.logs)) setLogs(data.logs);
-          if (data.exerciseLibrary) setExerciseLibrary(data.exerciseLibrary);
-          if (Array.isArray(data.bodyMetrics)) setBodyMetrics(data.bodyMetrics);
-          // 延遲清除旗標，確保 React useEffect 已執行完畢
-          setTimeout(() => {
-            isApplyingRemoteRef.current = false;
-          }, 300);
+          if (Array.isArray(data.logs)) {
+            setLogs(data.logs);
+            try {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(data.logs));
+            } catch {}
+          }
+          if (data.exerciseLibrary) {
+            setExerciseLibrary(data.exerciseLibrary);
+            try {
+              localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(data.exerciseLibrary));
+            } catch {}
+          }
+          if (Array.isArray(data.bodyMetrics)) {
+            setBodyMetrics(data.bodyMetrics);
+            try {
+              localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(data.bodyMetrics));
+            } catch {}
+          }
         }
-        cloudLoadedRef.current = true;
         setSyncStatus('synced');
       },
       (err) => {
         console.warn('Firestore read error:', err);
         setSyncStatus('error');
-        showToast(`讀取雲端資料失敗：${err?.code || '請檢查 Firestore 規則'}`);
+        showToast('讀取雲端資料失敗，請檢查 Firestore 規則');
       }
     );
     return () => unsub();
   }, [targetUid]);
 
-  // 當本人有登入且確實修改資料時，立刻寫入雲端（不延遲、不跳過）
   const saveToCloud = async (patch) => {
     if (!user || sharedUid) return;
-    setSyncStatus('syncing');
     try {
+      setSyncStatus('syncing');
       const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
-      await setDoc(ref, { ...patch, updatedAt: new Date().toISOString() }, { merge: true });
+      await setDoc(
+        ref,
+        {
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
       setSyncStatus('synced');
     } catch (err) {
       console.warn('Firestore write error:', err);
       setSyncStatus('error');
-      showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
+      showToast(`雲端儲存失敗（${err?.code || '請檢查 Firestore 規則'}）`);
     }
   };
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
-    } catch {}
-  }, [logs]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(exerciseLibrary));
-    } catch {}
-  }, [exerciseLibrary]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(bodyMetrics));
-    } catch {}
-  }, [bodyMetrics]);
-
   const handleGoogleLogin = async () => {
+    const isInApp = /Line|FBAN|FBAV|Instagram/i.test(navigator.userAgent || '');
+    if (isInApp) {
+      showToast('請改用 Safari / Chrome 瀏覽器開啟此網址再登入 Google！');
+      return;
+    }
     try {
       await signInWithPopup(auth, googleProvider);
       showToast('已登入 Google，開始雲端同步！');
@@ -2767,11 +2720,6 @@ export default function App() {
     }
   };
 
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 2200);
-  };
-
   const sortedLogs = useMemo(
     () => [...logs].sort((a, b) => b.date.localeCompare(a.date)),
     [logs]
@@ -2802,14 +2750,15 @@ export default function App() {
   };
 
   const handleAutoSaveLog = (updated) => {
-    setLogs((prev) => {
-      const exists = prev.some((l) => l.id === updated.id);
-      const next = exists
-        ? prev.map((l) => (l.id === updated.id ? { ...l, ...updated } : l))
-        : [updated, ...prev];
-      saveToCloud({ logs: next });
-      return next;
-    });
+    const exists = logs.some((l) => l.id === updated.id);
+    const next = exists
+      ? logs.map((l) => (l.id === updated.id ? { ...l, ...updated } : l))
+      : [updated, ...logs];
+    setLogs(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    saveToCloud({ logs: next });
   };
 
   const handleDuplicateLog = (log) => {
@@ -2828,11 +2777,12 @@ export default function App() {
         sets: ex.sets.map((s) => ({ ...s, id: uid() })),
       })),
     };
-    setLogs((prev) => {
-      const next = [copy, ...prev];
-      saveToCloud({ logs: next });
-      return next;
-    });
+    const next = [copy, ...logs];
+    setLogs(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    saveToCloud({ logs: next });
     setSelectedDate(null);
     setExpandedId(copy.id);
     showToast(label ? `已複製課表至今天（${label}）` : '已複製課表至今天');
@@ -2840,87 +2790,96 @@ export default function App() {
 
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
-    setLogs((prev) => {
-      const next = prev.filter((l) => l.id !== deleteTarget.id);
-      saveToCloud({ logs: next });
-      return next;
-    });
+    const next = logs.filter((l) => l.id !== deleteTarget.id);
+    setLogs(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    saveToCloud({ logs: next });
     if (expandedId === deleteTarget.id) setExpandedId(null);
     setDeleteTarget(null);
     showToast('已刪除紀錄');
   };
 
   const handleReorderExercises = (logId, reordered) => {
-    setLogs((prev) => {
-      const next = prev.map((l) => (l.id === logId ? { ...l, exercises: reordered } : l));
-      saveToCloud({ logs: next });
-      return next;
-    });
+    const next = logs.map((l) => (l.id === logId ? { ...l, exercises: reordered } : l));
+    setLogs(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    saveToCloud({ logs: next });
   };
 
   const handleAddCustomToLibrary = (partId, name) => {
-    setExerciseLibrary((prev) => {
-      const part = prev[partId];
-      if (!part || part.exercises.includes(name)) return prev;
-      const next = {
-        ...prev,
-        [partId]: { ...part, exercises: [...part.exercises, name] },
-      };
-      saveToCloud({ exerciseLibrary: next });
-      return next;
-    });
+    const part = exerciseLibrary[partId];
+    if (!part || part.exercises.includes(name)) return;
+    const next = {
+      ...exerciseLibrary,
+      [partId]: { ...part, exercises: [...part.exercises, name] },
+    };
+    setExerciseLibrary(next);
+    try {
+      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(next));
+    } catch {}
+    saveToCloud({ exerciseLibrary: next });
   };
 
   const handleRenameCustomInLibrary = (partId, oldName, newName) => {
-    setExerciseLibrary((prev) => {
-      const part = prev[partId];
-      if (!part) return prev;
-      const next = {
-        ...prev,
-        [partId]: {
-          ...part,
-          exercises: part.exercises.map((n) => (n === oldName ? newName : n)),
-        },
-      };
-      saveToCloud({ exerciseLibrary: next });
-      return next;
-    });
+    const part = exerciseLibrary[partId];
+    if (!part) return;
+    const next = {
+      ...exerciseLibrary,
+      [partId]: {
+        ...part,
+        exercises: part.exercises.map((n) => (n === oldName ? newName : n)),
+      },
+    };
+    setExerciseLibrary(next);
+    try {
+      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(next));
+    } catch {}
+    saveToCloud({ exerciseLibrary: next });
     showToast(`已修改為「${newName}」`);
   };
 
   const handleDeleteCustomFromLibrary = (partId, name) => {
-    setExerciseLibrary((prev) => {
-      const part = prev[partId];
-      if (!part) return prev;
-      const next = {
-        ...prev,
-        [partId]: {
-          ...part,
-          exercises: part.exercises.filter((n) => n !== name),
-        },
-      };
-      saveToCloud({ exerciseLibrary: next });
-      return next;
-    });
+    const part = exerciseLibrary[partId];
+    if (!part) return;
+    const next = {
+      ...exerciseLibrary,
+      [partId]: {
+        ...part,
+        exercises: part.exercises.filter((n) => n !== name),
+      },
+    };
+    setExerciseLibrary(next);
+    try {
+      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(next));
+    } catch {}
+    saveToCloud({ exerciseLibrary: next });
     showToast(`已刪除常用動作「${name}」`);
   };
 
   const handleSaveBodyMetric = (metric) => {
-    setBodyMetrics((prev) => {
-      const exists = prev.some((m) => m.id === metric.id);
-      const next = exists ? prev.map((m) => (m.id === metric.id ? metric : m)) : [metric, ...prev];
-      saveToCloud({ bodyMetrics: next });
-      return next;
-    });
+    const exists = bodyMetrics.some((m) => m.id === metric.id);
+    const next = exists
+      ? bodyMetrics.map((m) => (m.id === metric.id ? metric : m))
+      : [metric, ...bodyMetrics];
+    setBodyMetrics(next);
+    try {
+      localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(next));
+    } catch {}
+    saveToCloud({ bodyMetrics: next });
     showToast('已儲存身體量測紀錄');
   };
 
   const handleDeleteBodyMetric = (id) => {
-    setBodyMetrics((prev) => {
-      const next = prev.filter((m) => m.id !== id);
-      saveToCloud({ bodyMetrics: next });
-      return next;
-    });
+    const next = bodyMetrics.filter((m) => m.id !== id);
+    setBodyMetrics(next);
+    try {
+      localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(next));
+    } catch {}
+    saveToCloud({ bodyMetrics: next });
     showToast('已刪除量測紀錄');
   };
 
@@ -2946,7 +2905,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#FFFDF9] text-slate-800 pb-28">
-      {/* Header */}
       <header className="sticky top-0 z-30 bg-[#FFFDF9]/90 backdrop-blur-md border-b border-orange-100">
         <div className="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -3043,7 +3001,6 @@ export default function App() {
       <main className="max-w-2xl mx-auto px-4 py-4 space-y-4">
         {activeTab === 'logs' ? (
           <>
-            {/* 個人模式：橫向日期條 + 整合篩選按鈕 */}
             {!isCoachView && (
               <>
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -3062,9 +3019,7 @@ export default function App() {
                       <button
                         key={l.id}
                         type="button"
-                        onClick={() =>
-                          setSelectedDate(active ? null : l.date)
-                        }
+                        onClick={() => setSelectedDate(active ? null : l.date)}
                         className={`shrink-0 px-3 h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
                           active
                             ? 'bg-orange-50 border-orange-400 shadow-xs'
@@ -3127,7 +3082,6 @@ export default function App() {
               </>
             )}
 
-            {/* 教練視角：日期區間篩選器 */}
             {isCoachView && (
               <div className="bg-white rounded-2xl border border-orange-100 p-4 space-y-2.5 shadow-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -3174,7 +3128,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 課表卡片列表 */}
             <div className="space-y-3">
               {filteredLogs.length === 0 ? (
                 <div className="bg-white rounded-2xl border border-orange-100 p-8 text-center text-xs text-slate-400">
@@ -3215,7 +3168,6 @@ export default function App() {
         )}
       </main>
 
-      {/* 底部導覽列 */}
       {!sharedUid && (
         <nav className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40">
           <div className="flex items-center gap-2 bg-white/95 backdrop-blur-md border border-orange-100 rounded-full p-1.5 shadow-xl">
@@ -3286,7 +3238,6 @@ export default function App() {
         </nav>
       )}
 
-      {/* 篩選彈窗 */}
       {filterModalOpen && (
         <div
           onClick={() => setFilterModalOpen(false)}
@@ -3389,7 +3340,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 行事曆彈窗 */}
       {calendarOpen && (
         <div
           onClick={() => setCalendarOpen(false)}
@@ -3568,7 +3518,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 刪除防呆確認彈窗 */}
       {deleteTarget && (
         <div
           onClick={() => setDeleteTarget(null)}
@@ -3607,7 +3556,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 編輯課表視窗 */}
       {editorOpen && (
         <WorkoutEditorModal
           initialLog={editingLog}
@@ -3623,7 +3571,6 @@ export default function App() {
         />
       )}
 
-      {/* 身體量測視窗 */}
       {bodyMetricModalOpen && (
         <BodyMetricModal
           initialMetric={editingMetric}
@@ -3635,7 +3582,6 @@ export default function App() {
         />
       )}
 
-      {/* 中央 Toast 提醒 */}
       {toast && (
         <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[100] px-5 py-3 rounded-2xl bg-slate-900/90 text-white text-xs font-bold shadow-2xl pointer-events-none">
           {toast}
