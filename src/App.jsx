@@ -2655,7 +2655,9 @@ export default function App() {
 
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
-  const [syncStatus, setSyncStatus] = useState('local'); // 'local' | 'syncing' | 'synced'
+  const [syncStatus, setSyncStatus] = useState('local'); // 'local' | 'syncing' | 'synced' | 'error'
+  const cloudLoadedRef = React.useRef(false);
+  const isApplyingRemoteRef = React.useRef(false);
 
   const [logs, setLogs] = useState(() => {
     try {
@@ -2800,6 +2802,7 @@ export default function App() {
 
   useEffect(() => {
     if (!targetUid) {
+      cloudLoadedRef.current = false;
       setSyncStatus('local');
       return;
     }
@@ -2809,31 +2812,36 @@ export default function App() {
       (snap) => {
         if (snap.exists()) {
           const data = snap.data();
+          isApplyingRemoteRef.current = true;
           if (Array.isArray(data.logs)) setLogs(data.logs);
           if (data.exerciseLibrary) setExerciseLibrary(data.exerciseLibrary);
           if (Array.isArray(data.bodyMetrics)) setBodyMetrics(data.bodyMetrics);
+          setTimeout(() => {
+            isApplyingRemoteRef.current = false;
+          }, 0);
         }
+        cloudLoadedRef.current = true;
         setSyncStatus('synced');
       },
       (err) => {
         console.warn('Firestore read error:', err);
+        setSyncStatus('error');
+        showToast('讀取雲端資料失敗，請檢查 Firestore 規則');
       }
     );
     return () => unsub();
   }, [targetUid]);
 
-  // 當本人有登入且資料變動時，自動寫入雲端
-  const saveToCloud = async (nextLogs, nextLib, nextMetrics) => {
-    if (!user || sharedUid) return;
+  // 當本人有登入且「已讀取完雲端資料」時，自動寫入變動的欄位
+  const saveToCloud = async (patch) => {
+    if (!user || sharedUid || !cloudLoadedRef.current || isApplyingRemoteRef.current) return;
     try {
       setSyncStatus('syncing');
       const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
       await setDoc(
         ref,
         {
-          logs: nextLogs,
-          exerciseLibrary: nextLib,
-          bodyMetrics: nextMetrics,
+          ...patch,
           updatedAt: new Date().toISOString(),
         },
         { merge: true }
@@ -2841,6 +2849,8 @@ export default function App() {
       setSyncStatus('synced');
     } catch (err) {
       console.warn('Firestore write error:', err);
+      setSyncStatus('error');
+      showToast('雲端儲存失敗！請檢查 Firestore 安全性規則');
     }
   };
 
@@ -2848,21 +2858,21 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
     } catch {}
-    if (user && !sharedUid) saveToCloud(logs, exerciseLibrary, bodyMetrics);
+    if (user && !sharedUid) saveToCloud({ logs });
   }, [logs]);
 
   useEffect(() => {
     try {
       localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(exerciseLibrary));
     } catch {}
-    if (user && !sharedUid) saveToCloud(logs, exerciseLibrary, bodyMetrics);
+    if (user && !sharedUid) saveToCloud({ exerciseLibrary });
   }, [exerciseLibrary]);
 
   useEffect(() => {
     try {
       localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(bodyMetrics));
     } catch {}
-    if (user && !sharedUid) saveToCloud(logs, exerciseLibrary, bodyMetrics);
+    if (user && !sharedUid) saveToCloud({ bodyMetrics });
   }, [bodyMetrics]);
 
   const handleGoogleLogin = async () => {
@@ -3067,8 +3077,22 @@ export default function App() {
                   '教練唯讀檢視模式'
                 ) : user ? (
                   <>
-                    <Cloud className="w-3 h-3 text-emerald-500" />
-                    {syncStatus === 'syncing' ? '同步中...' : '已雲端同步'}
+                    <Cloud
+                      className={`w-3 h-3 ${
+                        syncStatus === 'error'
+                          ? 'text-rose-500'
+                          : syncStatus === 'syncing'
+                          ? 'text-amber-500'
+                          : 'text-emerald-500'
+                      }`}
+                    />
+                    <span className={syncStatus === 'error' ? 'text-rose-600 font-bold' : ''}>
+                      {syncStatus === 'error'
+                        ? '同步失敗'
+                        : syncStatus === 'syncing'
+                        ? '同步中...'
+                        : '已雲端同步'}
+                    </span>
                   </>
                 ) : (
                   '個人課表與身體紀錄'
