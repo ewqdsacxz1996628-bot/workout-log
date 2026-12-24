@@ -2689,55 +2689,37 @@ export default function App() {
     return () => unsub();
   }, [targetUid]);
 
-  // 當本人有登入且確實修改資料時，直接寫入雲端（防抖 400ms，避免連打一直轉圈）
-  const saveTimerRef = React.useRef(null);
-  const pendingPatchRef = React.useRef({});
-
-  const saveToCloud = (patch) => {
-    if (!user || sharedUid || isApplyingRemoteRef.current) return;
-    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
-    clearTimeout(saveTimerRef.current);
+  // 當本人有登入且確實修改資料時，立刻寫入雲端（不延遲、不跳過）
+  const saveToCloud = async (patch) => {
+    if (!user || sharedUid) return;
     setSyncStatus('syncing');
-    saveTimerRef.current = setTimeout(async () => {
-      const payload = { ...pendingPatchRef.current, updatedAt: new Date().toISOString() };
-      pendingPatchRef.current = {};
-      try {
-        const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
-        await setDoc(ref, payload, { merge: true });
-        setSyncStatus('synced');
-      } catch (err) {
-        console.warn('Firestore write error:', err);
-        setSyncStatus('error');
-        showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
-      }
-    }, 400);
+    try {
+      const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
+      await setDoc(ref, { ...patch, updatedAt: new Date().toISOString() }, { merge: true });
+      setSyncStatus('synced');
+    } catch (err) {
+      console.warn('Firestore write error:', err);
+      setSyncStatus('error');
+      showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
+    }
   };
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
     } catch {}
-    if (user && !sharedUid && cloudLoadedRef.current && !isApplyingRemoteRef.current) {
-      saveToCloud({ logs });
-    }
   }, [logs]);
 
   useEffect(() => {
     try {
       localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(exerciseLibrary));
     } catch {}
-    if (user && !sharedUid && cloudLoadedRef.current && !isApplyingRemoteRef.current) {
-      saveToCloud({ exerciseLibrary });
-    }
   }, [exerciseLibrary]);
 
   useEffect(() => {
     try {
       localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(bodyMetrics));
     } catch {}
-    if (user && !sharedUid && cloudLoadedRef.current && !isApplyingRemoteRef.current) {
-      saveToCloud({ bodyMetrics });
-    }
   }, [bodyMetrics]);
 
   const handleGoogleLogin = async () => {
@@ -2822,10 +2804,11 @@ export default function App() {
   const handleAutoSaveLog = (updated) => {
     setLogs((prev) => {
       const exists = prev.some((l) => l.id === updated.id);
-      if (exists) {
-        return prev.map((l) => (l.id === updated.id ? { ...l, ...updated } : l));
-      }
-      return [updated, ...prev];
+      const next = exists
+        ? prev.map((l) => (l.id === updated.id ? { ...l, ...updated } : l))
+        : [updated, ...prev];
+      saveToCloud({ logs: next });
+      return next;
     });
   };
 
@@ -2845,7 +2828,11 @@ export default function App() {
         sets: ex.sets.map((s) => ({ ...s, id: uid() })),
       })),
     };
-    setLogs((prev) => [copy, ...prev]);
+    setLogs((prev) => {
+      const next = [copy, ...prev];
+      saveToCloud({ logs: next });
+      return next;
+    });
     setSelectedDate(null);
     setExpandedId(copy.id);
     showToast(label ? `已複製課表至今天（${label}）` : '已複製課表至今天');
@@ -2853,26 +2840,34 @@ export default function App() {
 
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
-    setLogs((prev) => prev.filter((l) => l.id !== deleteTarget.id));
+    setLogs((prev) => {
+      const next = prev.filter((l) => l.id !== deleteTarget.id);
+      saveToCloud({ logs: next });
+      return next;
+    });
     if (expandedId === deleteTarget.id) setExpandedId(null);
     setDeleteTarget(null);
     showToast('已刪除紀錄');
   };
 
   const handleReorderExercises = (logId, reordered) => {
-    setLogs((prev) =>
-      prev.map((l) => (l.id === logId ? { ...l, exercises: reordered } : l))
-    );
+    setLogs((prev) => {
+      const next = prev.map((l) => (l.id === logId ? { ...l, exercises: reordered } : l));
+      saveToCloud({ logs: next });
+      return next;
+    });
   };
 
   const handleAddCustomToLibrary = (partId, name) => {
     setExerciseLibrary((prev) => {
       const part = prev[partId];
       if (!part || part.exercises.includes(name)) return prev;
-      return {
+      const next = {
         ...prev,
         [partId]: { ...part, exercises: [...part.exercises, name] },
       };
+      saveToCloud({ exerciseLibrary: next });
+      return next;
     });
   };
 
@@ -2880,13 +2875,15 @@ export default function App() {
     setExerciseLibrary((prev) => {
       const part = prev[partId];
       if (!part) return prev;
-      return {
+      const next = {
         ...prev,
         [partId]: {
           ...part,
           exercises: part.exercises.map((n) => (n === oldName ? newName : n)),
         },
       };
+      saveToCloud({ exerciseLibrary: next });
+      return next;
     });
     showToast(`已修改為「${newName}」`);
   };
@@ -2895,13 +2892,15 @@ export default function App() {
     setExerciseLibrary((prev) => {
       const part = prev[partId];
       if (!part) return prev;
-      return {
+      const next = {
         ...prev,
         [partId]: {
           ...part,
           exercises: part.exercises.filter((n) => n !== name),
         },
       };
+      saveToCloud({ exerciseLibrary: next });
+      return next;
     });
     showToast(`已刪除常用動作「${name}」`);
   };
@@ -2909,14 +2908,19 @@ export default function App() {
   const handleSaveBodyMetric = (metric) => {
     setBodyMetrics((prev) => {
       const exists = prev.some((m) => m.id === metric.id);
-      if (exists) return prev.map((m) => (m.id === metric.id ? metric : m));
-      return [metric, ...prev];
+      const next = exists ? prev.map((m) => (m.id === metric.id ? metric : m)) : [metric, ...prev];
+      saveToCloud({ bodyMetrics: next });
+      return next;
     });
     showToast('已儲存身體量測紀錄');
   };
 
   const handleDeleteBodyMetric = (id) => {
-    setBodyMetrics((prev) => prev.filter((m) => m.id !== id));
+    setBodyMetrics((prev) => {
+      const next = prev.filter((m) => m.id !== id);
+      saveToCloud({ bodyMetrics: next });
+      return next;
+    });
     showToast('已刪除量測紀錄');
   };
 
