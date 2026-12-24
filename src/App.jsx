@@ -809,10 +809,14 @@ function AccordionWorkoutCard({
                       </div>
 
                       {ex.isCardio ? (
-                        <div className="text-xs text-slate-600">
-                          {ex.duration ? `${ex.duration} 分鐘` : ''}
-                          {ex.duration && ex.detail ? ' · ' : ''}
-                          {ex.detail || (!ex.duration ? '已完成' : '')}
+                        <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          {ex.duration && <span>{ex.duration} 分鐘</span>}
+                          {ex.speed && <span>速度 {ex.speed} km/hr</span>}
+                          {ex.incline && <span>坡度/阻力 {ex.incline}</span>}
+                          {ex.detail && <span className="text-slate-500">{ex.detail}</span>}
+                          {!ex.duration && !ex.speed && !ex.incline && !ex.detail && (
+                            <span>已完成</span>
+                          )}
                         </div>
                       ) : (
                         <div className="flex flex-col items-start gap-1.5">
@@ -1195,6 +1199,8 @@ function WorkoutEditorModal({
       group: '',
       isCardio,
       duration: isCardio ? '30' : '',
+      speed: '',
+      incline: '',
       detail: '',
       sets: isCardio
         ? []
@@ -1777,9 +1783,32 @@ function WorkoutEditorModal({
                                   分鐘
                                 </span>
                               </div>
+                              <div className="relative">
+                                <input
+                                  type="text"
+                                  placeholder="速度"
+                                  value={ex.speed || ''}
+                                  onChange={(e) =>
+                                    handleUpdateExercise(ex.id, { speed: e.target.value })
+                                  }
+                                  className="w-full pl-3 pr-12 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
+                                />
+                                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
+                                  km/hr
+                                </span>
+                              </div>
                               <input
                                 type="text"
-                                placeholder="備註（如坡度、速度、心率...）"
+                                placeholder="坡度、阻力"
+                                value={ex.incline || ''}
+                                onChange={(e) =>
+                                  handleUpdateExercise(ex.id, { incline: e.target.value })
+                                }
+                                className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
+                              />
+                              <input
+                                type="text"
+                                placeholder="其他，例如：平均心率、卡路里..."
                                 value={ex.detail || ''}
                                 onChange={(e) =>
                                   handleUpdateExercise(ex.id, { detail: e.target.value })
