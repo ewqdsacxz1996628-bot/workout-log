@@ -577,15 +577,11 @@ function AccordionWorkoutCard({
   const groups = useMemo(() => groupExercisesForDisplay(log.exercises), [log.exercises]);
 
   const handleInlineSetUpdate = (exId, setId, field, value) => {
-    const normalizedValue =
-      field === 'weight' || field === 'reps' || field === 'count'
-        ? toHalfWidthNumber(value)
-        : value;
     const nextExercises = log.exercises.map((ex) => {
       if (ex.id !== exId) return ex;
       return {
         ...ex,
-        sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: normalizedValue } : s)),
+        sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: value } : s)),
       };
     });
     onUpdateLog({ ...log, exercises: nextExercises });
@@ -816,6 +812,14 @@ function AccordionWorkoutCard({
                                     onChange={(e) =>
                                       handleInlineSetUpdate(ex.id, s.id, 'weight', e.target.value)
                                     }
+                                    onBlur={(e) =>
+                                      handleInlineSetUpdate(
+                                        ex.id,
+                                        s.id,
+                                        'weight',
+                                        toHalfWidthNumber(e.target.value)
+                                      )
+                                    }
                                     className="w-16 px-2 py-1 rounded-lg border border-orange-200 bg-white text-xs font-bold outline-none focus:border-orange-400"
                                     placeholder="重量"
                                   />
@@ -826,6 +830,14 @@ function AccordionWorkoutCard({
                                     onChange={(e) =>
                                       handleInlineSetUpdate(ex.id, s.id, 'reps', e.target.value)
                                     }
+                                    onBlur={(e) =>
+                                      handleInlineSetUpdate(
+                                        ex.id,
+                                        s.id,
+                                        'reps',
+                                        toHalfWidthNumber(e.target.value)
+                                      )
+                                    }
                                     className="w-12 px-2 py-1 rounded-lg border border-orange-200 bg-white text-xs font-bold outline-none focus:border-orange-400"
                                     placeholder="下"
                                   />
@@ -835,6 +847,14 @@ function AccordionWorkoutCard({
                                     value={s.count}
                                     onChange={(e) =>
                                       handleInlineSetUpdate(ex.id, s.id, 'count', e.target.value)
+                                    }
+                                    onBlur={(e) =>
+                                      handleInlineSetUpdate(
+                                        ex.id,
+                                        s.id,
+                                        'count',
+                                        toHalfWidthNumber(e.target.value)
+                                      )
                                     }
                                     className="w-12 px-2 py-1 rounded-lg border border-orange-200 bg-white text-xs font-bold outline-none focus:border-orange-400"
                                     placeholder="組"
@@ -1074,11 +1094,7 @@ function WorkoutEditorModal({
   };
 
   const handleUpdateExercise = (exId, patch) => {
-    const nextPatch = { ...patch };
-    if (nextPatch.duration !== undefined) nextPatch.duration = toHalfWidthNumber(nextPatch.duration);
-    if (nextPatch.speed !== undefined) nextPatch.speed = toHalfWidthNumber(nextPatch.speed);
-    if (nextPatch.incline !== undefined) nextPatch.incline = toHalfWidthNumber(nextPatch.incline);
-    setExercises((prev) => prev.map((ex) => (ex.id === exId ? { ...ex, ...nextPatch } : ex)));
+    setExercises((prev) => prev.map((ex) => (ex.id === exId ? { ...ex, ...patch } : ex)));
   };
 
   const handleRemoveExercise = (exId) => {
@@ -1115,16 +1131,12 @@ function WorkoutEditorModal({
   };
 
   const handleUpdateSet = (exId, setId, field, value) => {
-    const normalizedValue =
-      field === 'weight' || field === 'reps' || field === 'count'
-        ? toHalfWidthNumber(value)
-        : value;
     setExercises((prev) =>
       prev.map((ex) => {
         if (ex.id !== exId) return ex;
         return {
           ...ex,
-          sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: normalizedValue } : s)),
+          sets: ex.sets.map((s) => (s.id === setId ? { ...s, [field]: value } : s)),
         };
       })
     );
@@ -1640,6 +1652,11 @@ function WorkoutEditorModal({
                                   onChange={(e) =>
                                     handleUpdateExercise(ex.id, { duration: e.target.value })
                                   }
+                                  onBlur={(e) =>
+                                    handleUpdateExercise(ex.id, {
+                                      duration: toHalfWidthNumber(e.target.value),
+                                    })
+                                  }
                                   className="w-full pl-3 pr-10 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
                                 />
                                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
@@ -1654,6 +1671,11 @@ function WorkoutEditorModal({
                                   onChange={(e) =>
                                     handleUpdateExercise(ex.id, { speed: e.target.value })
                                   }
+                                  onBlur={(e) =>
+                                    handleUpdateExercise(ex.id, {
+                                      speed: toHalfWidthNumber(e.target.value),
+                                    })
+                                  }
                                   className="w-full pl-3 pr-12 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
                                 />
                                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
@@ -1666,6 +1688,11 @@ function WorkoutEditorModal({
                                 value={ex.incline || ''}
                                 onChange={(e) =>
                                   handleUpdateExercise(ex.id, { incline: e.target.value })
+                                }
+                                onBlur={(e) =>
+                                  handleUpdateExercise(ex.id, {
+                                    incline: toHalfWidthNumber(e.target.value),
+                                  })
                                 }
                                 className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
                               />
@@ -1698,6 +1725,14 @@ function WorkoutEditorModal({
                                             onChange={(e) =>
                                               handleUpdateSet(ex.id, s.id, 'weight', e.target.value)
                                             }
+                                            onBlur={(e) =>
+                                              handleUpdateSet(
+                                                ex.id,
+                                                s.id,
+                                                'weight',
+                                                toHalfWidthNumber(e.target.value)
+                                              )
+                                            }
                                             className="w-full pl-2.5 pr-6 py-1.5 rounded-xl border border-orange-100 text-xs font-bold text-slate-800 outline-none focus:border-orange-400"
                                           />
                                           <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
@@ -1719,6 +1754,14 @@ function WorkoutEditorModal({
                                           onChange={(e) =>
                                             handleUpdateSet(ex.id, s.id, 'reps', e.target.value)
                                           }
+                                          onBlur={(e) =>
+                                            handleUpdateSet(
+                                              ex.id,
+                                              s.id,
+                                              'reps',
+                                              toHalfWidthNumber(e.target.value)
+                                            )
+                                          }
                                           className="w-full pl-2.5 pr-5 py-1.5 rounded-xl border border-orange-100 text-xs font-bold text-slate-800 outline-none focus:border-orange-400"
                                         />
                                         <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
@@ -1733,6 +1776,14 @@ function WorkoutEditorModal({
                                           value={s.count}
                                           onChange={(e) =>
                                             handleUpdateSet(ex.id, s.id, 'count', e.target.value)
+                                          }
+                                          onBlur={(e) =>
+                                            handleUpdateSet(
+                                              ex.id,
+                                              s.id,
+                                              'count',
+                                              toHalfWidthNumber(e.target.value)
+                                            )
                                           }
                                           className="w-full pl-2.5 pr-5 py-1.5 rounded-xl border border-orange-100 text-xs font-bold text-slate-800 outline-none focus:border-orange-400"
                                         />
@@ -2109,27 +2160,8 @@ function BodyMetricModal({ initialMetric, onSave, onClose }) {
               type="text"
               placeholder="如 71.5"
               value={weight}
-              onChange={(e) => setWeight(toHalfWidthNumber(e.target.value))}
-              className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">體脂率 (%)</label>
-            <input
-              type="text"
-              placeholder="如 17.6"
-              value={bodyFat}
-              onChange={(e) => setBodyFat(toHalfWidthNumber(e.target.value))}
-              className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">骨骼肌 (kg)</label>
-            <input
-              type="text"
-              placeholder="如 33.8"
-              value={muscleMass}
-              onChange={(e) => setMuscleMass(toHalfWidthNumber(e.target.value))}
+              onChange={(e) => setWeight(e.target.value)}
+              onBlur={(e) => setWeight(toHalfWidthNumber(e.target.value))}
               className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
             />
           </div>
@@ -2140,6 +2172,7 @@ function BodyMetricModal({ initialMetric, onSave, onClose }) {
               placeholder="如 17.6"
               value={bodyFat}
               onChange={(e) => setBodyFat(e.target.value)}
+              onBlur={(e) => setBodyFat(toHalfWidthNumber(e.target.value))}
               className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
             />
           </div>
@@ -2150,6 +2183,7 @@ function BodyMetricModal({ initialMetric, onSave, onClose }) {
               placeholder="如 33.8"
               value={muscleMass}
               onChange={(e) => setMuscleMass(e.target.value)}
+              onBlur={(e) => setMuscleMass(toHalfWidthNumber(e.target.value))}
               className="w-full px-3 py-1.5 rounded-xl border border-orange-100 text-xs font-bold outline-none focus:border-orange-400"
             />
           </div>
