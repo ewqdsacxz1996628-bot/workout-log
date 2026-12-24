@@ -408,6 +408,16 @@ const formatAltWeightHint = (val, unit) => {
   return `≈ ${converted.toFixed(1)} ${altUnit}`;
 };
 
+const toggleNoteTagText = (currentNote, label) => {
+  const text = (currentNote || '').trim();
+  const parts = text
+    ? text.split(/\s*[,、，]\s*/).filter(Boolean)
+    : [];
+  const exists = parts.includes(label);
+  const nextParts = exists ? parts.filter((p) => p !== label) : [...parts, label];
+  return nextParts.join('、');
+};
+
 const findBodyPartForExercise = (name, customExercises = {}) => {
   for (const part of Object.values(BODY_PART_LIBRARY)) {
     if (part.exercises.includes(name)) return part.id;
@@ -923,19 +933,32 @@ function AccordionWorkoutCard({
 
                                   <div className="flex flex-wrap gap-1">
                                     {Object.values(SET_TAG_META).map((tag) => {
-                                      const isActive = s.tag === tag.id;
+                                      const isActive =
+                                        s.tag === tag.id ||
+                                        (s.note || '').includes(tag.label);
                                       return (
                                         <button
                                           key={tag.id}
                                           type="button"
-                                          onClick={() =>
+                                          onClick={() => {
+                                            const nextNote = toggleNoteTagText(
+                                              s.note,
+                                              tag.label
+                                            );
+                                            const nextTag = isActive ? '' : tag.id;
+                                            handleInlineSetUpdate(
+                                              ex.id,
+                                              s.id,
+                                              'note',
+                                              nextNote
+                                            );
                                             handleInlineSetUpdate(
                                               ex.id,
                                               s.id,
                                               'tag',
-                                              isActive ? '' : tag.id
-                                            )
-                                          }
+                                              nextTag
+                                            );
+                                          }}
                                           className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
                                             isActive
                                               ? `${tag.bg} ${tag.text} ${tag.border}`
@@ -1768,7 +1791,7 @@ function WorkoutEditorModal({
                             <div className="space-y-2.5">
                               {ex.sets.map((s) => {
                                 const restText = formatRestTime(s.rest);
-                                const isNoteOpen = Boolean(openNoteSetIds[s.id] || s.note || s.tag);
+                                const isNoteOpen = Boolean(openNoteSetIds[s.id]);
                                 const altHint = formatAltWeightHint(s.weight, ex.unit);
 
                                 return (
@@ -1910,19 +1933,32 @@ function WorkoutEditorModal({
                                         />
                                         <div className="flex flex-wrap gap-1.5">
                                           {Object.values(SET_TAG_META).map((tag) => {
-                                            const active = s.tag === tag.id;
+                                            const active =
+                                              s.tag === tag.id ||
+                                              (s.note || '').includes(tag.label);
                                             return (
                                               <button
                                                 key={tag.id}
                                                 type="button"
-                                                onClick={() =>
+                                                onClick={() => {
+                                                  const nextNote = toggleNoteTagText(
+                                                    s.note,
+                                                    tag.label
+                                                  );
+                                                  const nextTag = active ? '' : tag.id;
+                                                  handleUpdateSet(
+                                                    ex.id,
+                                                    s.id,
+                                                    'note',
+                                                    nextNote
+                                                  );
                                                   handleUpdateSet(
                                                     ex.id,
                                                     s.id,
                                                     'tag',
-                                                    active ? '' : tag.id
-                                                  )
-                                                }
+                                                    nextTag
+                                                  );
+                                                }}
                                                 className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border cursor-pointer ${
                                                   active
                                                     ? `${tag.bg} ${tag.text} ${tag.border}`
