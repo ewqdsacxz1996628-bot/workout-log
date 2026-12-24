@@ -2617,6 +2617,8 @@ export default function App() {
     const unsub = onSnapshot(
       ref,
       (snap) => {
+        // 如果這份快照還有本地尚未寫入完成的變更，先不要用雲端舊資料蓋掉畫面
+        if (snap.metadata.hasPendingWrites) return;
         if (snap.exists()) {
           const data = snap.data();
           if (Array.isArray(data.logs)) {
@@ -3565,6 +3567,7 @@ export default function App() {
           onDeleteCustomFromLibrary={handleDeleteCustomFromLibrary}
           onAutoSave={handleAutoSaveLog}
           onClose={() => {
+            saveToCloud({ logs });
             setEditorOpen(false);
             setEditingLog(null);
           }}
