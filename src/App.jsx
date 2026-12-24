@@ -9,7 +9,7 @@ import {
   onAuthStateChanged,
 } from 'firebase/auth';
 import {
-  initializeFirestore,
+  getFirestore,
   doc,
   setDoc,
   onSnapshot,
@@ -56,9 +56,7 @@ const firebaseConfig = {
 
 const firebaseApp = initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
-const db = initializeFirestore(firebaseApp, {
-  experimentalForceLongPolling: true,
-});
+const db = getFirestore(firebaseApp);
 const googleProvider = new GoogleAuthProvider();
 const APP_ID = 'workout-log-v1';
 
@@ -408,9 +406,7 @@ const formatAltWeightHint = (val, unit) => {
 
 const toggleNoteTagText = (currentNote, label) => {
   const text = (currentNote || '').trim();
-  const parts = text
-    ? text.split(/\s*[,、，]\s*/).filter(Boolean)
-    : [];
+  const parts = text ? text.split(/\s*[,、，]\s*/).filter(Boolean) : [];
   const exists = parts.includes(label);
   const nextParts = exists ? parts.filter((p) => p !== label) : [...parts, label];
   return nextParts.join('、');
@@ -2465,6 +2461,7 @@ export default function App() {
 
   const [user, setUser] = useState(null);
   const [syncStatus, setSyncStatus] = useState('local');
+  const lastLocalEditRef = React.useRef(0);
 
   const [logs, setLogs] = useState(() => {
     try {
@@ -2617,28 +2614,12 @@ export default function App() {
     const unsub = onSnapshot(
       ref,
       (snap) => {
-        // 如果這份快照還有本地尚未寫入完成的變更，先不要用雲端舊資料蓋掉畫面
-        if (snap.metadata.hasPendingWrites) return;
         if (snap.exists()) {
+          if (Date.now() - lastLocalEditRef.current < 10000) return;
           const data = snap.data();
-          if (Array.isArray(data.logs)) {
-            setLogs(data.logs);
-            try {
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(data.logs));
-            } catch {}
-          }
-          if (data.exerciseLibrary) {
-            setExerciseLibrary(data.exerciseLibrary);
-            try {
-              localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(data.exerciseLibrary));
-            } catch {}
-          }
-          if (Array.isArray(data.bodyMetrics)) {
-            setBodyMetrics(data.bodyMetrics);
-            try {
-              localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(data.bodyMetrics));
-            } catch {}
-          }
+          if (Array.isArray(data.logs)) setLogs(data.logs);
+          if (data.exerciseLibrary) setExerciseLibrary(data.exerciseLibrary);
+          if (Array.isArray(data.bodyMetrics)) setBodyMetrics(data.bodyMetrics);
         }
         setSyncStatus('synced');
       },
@@ -2653,6 +2634,7 @@ export default function App() {
 
   const saveToCloud = async (patch) => {
     if (!user || sharedUid) return;
+    lastLocalEditRef.current = Date.now();
     try {
       setSyncStatus('syncing');
       const ref = doc(db, 'artifacts', APP_ID, 'public', 'data', 'users_backup', user.uid);
@@ -2668,14 +2650,38 @@ export default function App() {
     } catch (err) {
       console.warn('Firestore write error:', err);
       setSyncStatus('error');
-      showToast(`雲端儲存失敗（${err?.code || '請檢查 Firestore 規則'}）`);
+      showToast(`雲端儲存失敗（${err?.code || '未知錯誤'}）`);
     }
   };
 
+  const persistLogs = (nextLogs) => {
+    setLogs(nextLogs);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextLogs));
+    } catch {}
+    saveToCloud({ logs: nextLogs });
+  };
+
+  const persistLibrary = (nextLib) => {
+    setExerciseLibrary(nextLib);
+    try {
+      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(nextLib));
+    } catch {}
+    saveToCloud({ exerciseLibrary: nextLib });
+  };
+
+  const persistBodyMetrics = (nextMetrics) => {
+    setBodyMetrics(nextMetrics);
+    try {
+      localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(nextMetrics));
+    } catch {}
+    saveToCloud({ bodyMetrics: nextMetrics });
+  };
+
   const handleGoogleLogin = async () => {
-    const isInApp = /Line|FBAN|FBAV|Instagram/i.test(navigator.userAgent || '');
-    if (isInApp) {
-      showToast('請改用 Safari / Chrome 瀏覽器開啟此網址再登入 Google！');
+    const ua = navigator.userAgent || '';
+    if (/Line|FBAN|FBAV|Instagram/i.test(ua)) {
+      showToast('請點右下角改用 Safari / Chrome 開啟再登入！');
       return;
     }
     try {
@@ -2753,14 +2759,10 @@ export default function App() {
 
   const handleAutoSaveLog = (updated) => {
     const exists = logs.some((l) => l.id === updated.id);
-    const next = exists
+    const nextLogs = exists
       ? logs.map((l) => (l.id === updated.id ? { ...l, ...updated } : l))
       : [updated, ...logs];
-    setLogs(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {}
-    saveToCloud({ logs: next });
+    persistLogs(nextLogs);
   };
 
   const handleDuplicateLog = (log) => {
@@ -2779,12 +2781,8 @@ export default function App() {
         sets: ex.sets.map((s) => ({ ...s, id: uid() })),
       })),
     };
-    const next = [copy, ...logs];
-    setLogs(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {}
-    saveToCloud({ logs: next });
+    const nextLogs = [copy, ...logs];
+    persistLogs(nextLogs);
     setSelectedDate(null);
     setExpandedId(copy.id);
     showToast(label ? `已複製課表至今天（${label}）` : '已複製課表至今天');
@@ -2792,96 +2790,64 @@ export default function App() {
 
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
-    const next = logs.filter((l) => l.id !== deleteTarget.id);
-    setLogs(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {}
-    saveToCloud({ logs: next });
+    const nextLogs = logs.filter((l) => l.id !== deleteTarget.id);
+    persistLogs(nextLogs);
     if (expandedId === deleteTarget.id) setExpandedId(null);
     setDeleteTarget(null);
     showToast('已刪除紀錄');
   };
 
   const handleReorderExercises = (logId, reordered) => {
-    const next = logs.map((l) => (l.id === logId ? { ...l, exercises: reordered } : l));
-    setLogs(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {}
-    saveToCloud({ logs: next });
+    const nextLogs = logs.map((l) => (l.id === logId ? { ...l, exercises: reordered } : l));
+    persistLogs(nextLogs);
   };
 
   const handleAddCustomToLibrary = (partId, name) => {
     const part = exerciseLibrary[partId];
     if (!part || part.exercises.includes(name)) return;
-    const next = {
+    persistLibrary({
       ...exerciseLibrary,
       [partId]: { ...part, exercises: [...part.exercises, name] },
-    };
-    setExerciseLibrary(next);
-    try {
-      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(next));
-    } catch {}
-    saveToCloud({ exerciseLibrary: next });
+    });
   };
 
   const handleRenameCustomInLibrary = (partId, oldName, newName) => {
     const part = exerciseLibrary[partId];
     if (!part) return;
-    const next = {
+    persistLibrary({
       ...exerciseLibrary,
       [partId]: {
         ...part,
         exercises: part.exercises.map((n) => (n === oldName ? newName : n)),
       },
-    };
-    setExerciseLibrary(next);
-    try {
-      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(next));
-    } catch {}
-    saveToCloud({ exerciseLibrary: next });
+    });
     showToast(`已修改為「${newName}」`);
   };
 
   const handleDeleteCustomFromLibrary = (partId, name) => {
     const part = exerciseLibrary[partId];
     if (!part) return;
-    const next = {
+    persistLibrary({
       ...exerciseLibrary,
       [partId]: {
         ...part,
         exercises: part.exercises.filter((n) => n !== name),
       },
-    };
-    setExerciseLibrary(next);
-    try {
-      localStorage.setItem(EXERCISE_LIB_KEY, JSON.stringify(next));
-    } catch {}
-    saveToCloud({ exerciseLibrary: next });
+    });
     showToast(`已刪除常用動作「${name}」`);
   };
 
   const handleSaveBodyMetric = (metric) => {
     const exists = bodyMetrics.some((m) => m.id === metric.id);
-    const next = exists
+    const nextMetrics = exists
       ? bodyMetrics.map((m) => (m.id === metric.id ? metric : m))
       : [metric, ...bodyMetrics];
-    setBodyMetrics(next);
-    try {
-      localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(next));
-    } catch {}
-    saveToCloud({ bodyMetrics: next });
+    persistBodyMetrics(nextMetrics);
     showToast('已儲存身體量測紀錄');
   };
 
   const handleDeleteBodyMetric = (id) => {
-    const next = bodyMetrics.filter((m) => m.id !== id);
-    setBodyMetrics(next);
-    try {
-      localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(next));
-    } catch {}
-    saveToCloud({ bodyMetrics: next });
+    persistBodyMetrics(bodyMetrics.filter((m) => m.id !== id));
     showToast('已刪除量測紀錄');
   };
 
@@ -3567,7 +3533,6 @@ export default function App() {
           onDeleteCustomFromLibrary={handleDeleteCustomFromLibrary}
           onAutoSave={handleAutoSaveLog}
           onClose={() => {
-            saveToCloud({ logs });
             setEditorOpen(false);
             setEditingLog(null);
           }}
